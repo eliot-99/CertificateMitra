@@ -5,6 +5,8 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
@@ -20,7 +22,7 @@ import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 
 /**
- * CertificateMitra v2.0 — premium programmatic UI (no Compose).
+ * CertificateMitra v2.1 — premium programmatic UI (no Compose).
  * Four screens behind a bottom navigation bar: Home / Templates / Editor / Batch.
  * All v1 behaviour is preserved: fields, PNG-only signatures, logo, single
  * PNG/PDF download, Excel/CSV batch (demo + upload + ZIP/PDF), badge, font, accent.
@@ -33,14 +35,14 @@ class MainActivity : Activity() {
     private val navy = 0xFF0B1F3A.toInt()
     private val navy2 = 0xFF16305A.toInt()
     private val gold = 0xFFC9A227.toInt()
-    private val goldDeep = 0xFF9A7B14.toInt()
+    private val goldDeep = 0xFF7A5C00.toInt() // 5.4:1 on goldTint
     private val goldTint = 0xFFF6EED6.toInt()
     private val bg = 0xFFF6F3EC.toInt()
     private val cardBg = Color.WHITE
     private val ink = 0xFF17202A.toInt()
-    private val muted = 0xFF667085.toInt()
-    private val faint = 0xFF98A2B3.toInt()
-    private val border = 0xFFE7E0CE.toInt()
+    private val muted = 0xFF475467.toInt() // 7.7:1 on white
+    private val faint = 0xFF667085.toInt() // 5.0:1 on white (was 2.6:1)
+    private val border = 0xFFD9D0B8.toInt()
     private val fieldBg = 0xFFFBFAF5.toInt()
     private val green = 0xFF047857.toInt()
     private val red = 0xFFB42318.toInt()
@@ -54,6 +56,9 @@ class MainActivity : Activity() {
     private var sig2: Bitmap? = null
     private var logoName = ""; private var sig1Name = ""; private var sig2Name = ""
     private var badgeChoice: String? = null
+    private var bgImage: Bitmap? = null
+    private var bgName = ""
+    private var bgOpacity = 0.28f
     private var batchRows: List<Map<String, String>> = emptyList()
     private var batchFileName = ""
     private val fields = mutableMapOf<String, EditText>()
@@ -79,6 +84,7 @@ class MainActivity : Activity() {
     private lateinit var accentRow: LinearLayout
     private lateinit var badgeRow: LinearLayout
     private lateinit var uploadCol: LinearLayout
+    private lateinit var bgCol: LinearLayout
     private lateinit var uploadStatus: TextView
     private lateinit var batchListCol: LinearLayout
     private lateinit var batchSummary: LinearLayout
@@ -88,6 +94,7 @@ class MainActivity : Activity() {
 
     private val thumbCache = arrayOfNulls<Bitmap>(Templates.all.size)
     private val badgeCache = mutableMapOf<String, Bitmap?>()
+    private val assetCache = mutableMapOf<String, Bitmap?>()
     private val handler = Handler(Looper.getMainLooper())
     private var previewJob: Runnable? = null
 
@@ -157,35 +164,54 @@ class MainActivity : Activity() {
         setPadding(dp(9), dp(4), dp(9), dp(4))
     }
 
-    private fun primaryBtn(s: String, icon: String? = null, goldBtn: Boolean = false, click: () -> Unit): LinearLayout {
-        val row = hRow(Gravity.CENTER).apply {
-            background = rounded(if (goldBtn) gold else navy, 14)
-            setPadding(dp(16), dp(13), dp(16), dp(13))
-            isClickable = true; isFocusable = true
-            contentDescription = s
-            setOnClickListener { click() }
+    // ---- v2.1 button system: one component, WCAG AA contrast pairs ----
+    // Primary navy/white 16.5:1 · Gold/navy 6.8:1 · Secondary navy/white 16.5:1
+    // Tonal #5C4700/goldTint 7.7:1 · Danger red/white 6.6:1 · Disabled #475467/#EAECF0 7.0:1
+    private enum class BtnStyle { PRIMARY, GOLD, SECONDARY, TONAL, DANGER, ON_DARK }
+
+    private fun appBtn(s: String, icon: String? = null, style: BtnStyle = BtnStyle.PRIMARY,
+                       enabled: Boolean = true, small: Boolean = false,
+                       click: () -> Unit): LinearLayout {
+        val (bgColors, fg, stroke) = when {
+            !enabled -> Triple(intArrayOf(0xFFEAECF0.toInt(), 0xFFEAECF0.toInt()), 0xFF475467.toInt(), 0xFFD0D5DD.toInt())
+            style == BtnStyle.PRIMARY -> Triple(intArrayOf(navy2, navy), Color.WHITE, navy)
+            style == BtnStyle.GOLD -> Triple(intArrayOf(0xFFE3C766.toInt(), gold), navy, 0xFF8A6D10.toInt())
+            style == BtnStyle.SECONDARY -> Triple(intArrayOf(Color.WHITE, Color.WHITE), navy, 0xFF98A2B3.toInt())
+            style == BtnStyle.TONAL -> Triple(intArrayOf(goldTint, goldTint), 0xFF5C4700.toInt(), gold)
+            style == BtnStyle.DANGER -> Triple(intArrayOf(Color.WHITE, 0xFFFDECEA.toInt()), red, red)
+            else -> Triple(intArrayOf(0xFF1D3A63.toInt(), 0xFF16305A.toInt()), Color.WHITE, 0xFF8AA0BE.toInt())
         }
-        if (icon != null) row.addView(IconView(this, icon, if (goldBtn) navy else Color.WHITE, dp(18)).apply {
-            layoutParams = lp(dp(18), dp(18), r = 8)
+        val shape = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, bgColors).apply {
+            cornerRadius = dp(14).toFloat(); setStroke(dp(1), stroke)
+        }
+        val row = hRow(Gravity.CENTER).apply {
+            background = shape
+            if (enabled) foreground = RippleDrawable(
+                ColorStateList.valueOf(if (style == BtnStyle.GOLD || style == BtnStyle.TONAL)
+                    0x330B1F3A else 0x33FFFFFF),
+                null, GradientDrawable().apply {
+                    setColor(Color.WHITE); cornerRadius = dp(14).toFloat()
+                })
+            minimumHeight = dp(if (small) 48 else 54)
+            setPadding(dp(if (small) 12 else 18), dp(8), dp(if (small) 12 else 18), dp(8))
+            elevation = dp(if (enabled && (style == BtnStyle.PRIMARY || style == BtnStyle.GOLD)) 3 else 1).toFloat()
+            isClickable = enabled; isFocusable = enabled; isEnabled = enabled
+            contentDescription = s
+            if (enabled) setOnClickListener { click() }
+        }
+        if (icon != null) row.addView(IconView(this, icon, fg, dp(20)).apply {
+            layoutParams = lp(dp(20), dp(20), r = 9)
         })
-        row.addView(tv(s, 14.5f, if (goldBtn) navy else Color.WHITE, true))
+        row.addView(tv(s, 15f, fg, true, spacing = 0.01f).apply { gravity = Gravity.CENTER; maxLines = 1 })
         return row
     }
 
-    private fun ghostBtn(s: String, icon: String? = null, click: () -> Unit): LinearLayout {
-        val row = hRow(Gravity.CENTER).apply {
-            background = rounded(Color.WHITE, 14, border)
-            setPadding(dp(16), dp(13), dp(16), dp(13))
-            isClickable = true; isFocusable = true
-            contentDescription = s
-            setOnClickListener { click() }
-        }
-        if (icon != null) row.addView(IconView(this, icon, navy, dp(18)).apply {
-            layoutParams = lp(dp(18), dp(18), r = 8)
-        })
-        row.addView(tv(s, 14.5f, navy, true))
-        return row
-    }
+    private fun primaryBtn(s: String, icon: String? = null, goldBtn: Boolean = false,
+                           enabled: Boolean = true, click: () -> Unit) =
+        appBtn(s, icon, if (goldBtn) BtnStyle.GOLD else BtnStyle.PRIMARY, enabled, click = click)
+
+    private fun ghostBtn(s: String, icon: String? = null, click: () -> Unit) =
+        appBtn(s, icon, BtnStyle.SECONDARY, click = click)
 
     private fun iconCircle(icon: String, tintBg: Int, tintFg: Int, sizeDp: Int = 44, iconDp: Int = 22): FrameLayout {
         val f = FrameLayout(this).apply {
@@ -249,7 +275,7 @@ class MainActivity : Activity() {
 
     private fun render(d: CertData = data(), w: Int = 1754, h: Int = 1240) =
         CertRenderer.render(d, Templates.all[templateIdx], logo, sig1, sig2,
-            fontStyle, accent, w, h, badgeBitmap())
+            fontStyle, accent, w, h, badgeBitmap(), bgImage, bgOpacity)
 
     private fun sampleData() = CertData().apply {
         org = "Institute of Excellence"; recipient = "Aarav Sharma"
@@ -312,6 +338,53 @@ class MainActivity : Activity() {
         handler.postDelayed(job, 140)
     }
 
+    private fun assetBitmap(name: String): Bitmap? {
+        if (assetCache.containsKey(name)) return assetCache[name]
+        val bmp = try { BitmapFactory.decodeStream(assets.open(name)) } catch (e: Exception) { null }
+        assetCache[name] = bmp; return bmp
+    }
+
+    /** Splash on app open: supplied logomark + wordmark, then fades to Home. */
+    private fun splashView(): FrameLayout {
+        val splash = FrameLayout(this).apply {
+            setBackgroundColor(bg); contentDescription = "splash"
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
+        }
+        val col = vCol().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(36), 0, dp(36), 0)
+            layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)
+        }
+        assetBitmap("logo-mark.png")?.let { bmp ->
+            col.addView(ImageView(this).apply {
+                setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_CENTER
+                contentDescription = "splash-logomark"
+                layoutParams = lp(dp(132), dp(153)).apply { gravity = Gravity.CENTER_HORIZONTAL }
+            })
+        }
+        assetBitmap("logo-wordmark.png")?.let { bmp ->
+            col.addView(ImageView(this).apply {
+                setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_CENTER
+                contentDescription = "splash-wordmark"
+                layoutParams = lp(-1, dp(46), t = 26)
+            })
+        }
+        col.addView(tv("Professional certificates, on-device", 14f, muted, true).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(16), 0, 0)
+        })
+        col.addView(View(this).apply {
+            background = rounded(gold, 3); layoutParams = lp(dp(56), dp(4), t = 22)
+                .apply { gravity = Gravity.CENTER_HORIZONTAL }
+        })
+        splash.addView(col)
+        splash.addView(tv("v2.1", 12f, faint, true).apply {
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
+                .apply { setMargins(0, 0, 0, dp(28)) }
+        })
+        return splash
+    }
+
     // ================= scaffold =================
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -330,7 +403,16 @@ class MainActivity : Activity() {
         listOf(home, templates, editor, batch).forEach { content.addView(it); screens.add(it) }
         root.addView(content, lp(-1, 0, weight = 1f))
         root.addView(bottomNav())
-        setContentView(root)
+        val rootWrap = FrameLayout(this)
+        rootWrap.addView(root, FrameLayout.LayoutParams(-1, -1))
+        val splash = splashView()
+        rootWrap.addView(splash)
+        setContentView(rootWrap)
+        handler.postDelayed({
+            splash.animate().alpha(0f).setDuration(350).withEndAction {
+                rootWrap.removeView(splash)
+            }.start()
+        }, 1250)
         showScreen(0)
         refreshPreview()
     }
@@ -340,22 +422,22 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(14), dp(16), dp(10))
             setBackgroundColor(bg)
         }
-        // seal mark: gold diamond inside navy rounded square (drawn, no emoji)
-        val mark = FrameLayout(this).apply {
-            background = rounded(navy, 12)
-            layoutParams = lp(dp(40), dp(40), r = 11)
-        }
-        mark.addView(IconView(this, "award", gold, dp(24)).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)
-        })
-        bar.addView(mark)
         val names = vCol().apply { layoutParams = lp(0, -2, weight = 1f) }
-        names.addView(tv("CertificateMitra", 17.5f, navy, true))
+        val wordmark = assetBitmap("logo-wordmark.png")
+        if (wordmark != null) {
+            names.addView(ImageView(this).apply {
+                setImageBitmap(wordmark); scaleType = ImageView.ScaleType.FIT_START
+                contentDescription = "CertificateMitra"
+                layoutParams = lp(dp(198), dp(31))
+            })
+        } else {
+            names.addView(tv("CertificateMitra", 17.5f, navy, true))
+        }
         names.addView(tv("Professional certificates, on-device", 11.5f, muted).apply {
-            setPadding(0, dp(2), 0, 0)
+            setPadding(dp(2), dp(3), 0, 0)
         })
         bar.addView(names)
-        bar.addView(pill("v2.0", goldTint, goldDeep))
+        bar.addView(pill("v2.1", goldTint, goldDeep))
         return bar
     }
 
@@ -465,18 +547,9 @@ class MainActivity : Activity() {
 
         val ctaRow = hRow().apply { setPadding(0, dp(18), 0, 0) }
         ctaRow.addView(primaryBtn("Create", "edit", goldBtn = true) { showScreen(2) }
-            .apply { layoutParams = lp(0, dp(52), weight = 1f, r = 6) })
-        val batchCta = hRow(Gravity.CENTER).apply {
-            background = rounded(0x1AFFFFFF, 14, 0xFF3D587F.toInt())
-            setPadding(dp(14), dp(13), dp(14), dp(13))
-            isClickable = true; contentDescription = "Batch from Excel"
-            setOnClickListener { showScreen(3) }
-            layoutParams = lp(0, dp(52), weight = 1f, l = 6)
-        }
-        batchCta.addView(IconView(this, "layers", Color.WHITE, dp(18)).apply {
-            layoutParams = lp(dp(18), dp(18), r = 8)
-        })
-        batchCta.addView(tv("Batch Excel", 14.5f, Color.WHITE, true))
+            .apply { layoutParams = lp(0, dp(54), weight = 1f, r = 6) })
+        val batchCta = appBtn("Batch Excel", "layers", BtnStyle.ON_DARK) { showScreen(3) }
+            .apply { layoutParams = lp(0, dp(54), weight = 1f, l = 6) }
         ctaRow.addView(batchCta)
         heroCol.addView(ctaRow)
 
@@ -553,15 +626,7 @@ class MainActivity : Activity() {
         fTitles.addView(tv("Featured templates", 17f, navy, true))
         fTitles.addView(tv("Tap one to make it yours", 12.5f, muted).apply { setPadding(0, dp(3), 0, 0) })
         fHead.addView(fTitles)
-        val seeAll = hRow().apply {
-            isClickable = true; contentDescription = "See all templates"
-            setPadding(dp(8), dp(6), dp(2), dp(6))
-            setOnClickListener { showScreen(1) }
-        }
-        seeAll.addView(tv("See all", 13.5f, goldDeep, true))
-        seeAll.addView(IconView(this, "chevron", goldDeep, dp(16)).apply {
-            layoutParams = lp(dp(16), dp(16), l = 2)
-        })
+        val seeAll = appBtn("See all", "chevron", BtnStyle.TONAL, small = true) { showScreen(1) }
         fHead.addView(seeAll)
         col.addView(fHead)
 
@@ -606,7 +671,7 @@ class MainActivity : Activity() {
         }
         col.addView(how)
 
-        col.addView(tv("CertificateMitra v2.0 · Original template designs · Your data never leaves this device",
+        col.addView(tv("CertificateMitra v2.1 · Original template designs · Your data never leaves this device",
             11.5f, faint, lineMul = 1.4f).apply {
             gravity = Gravity.CENTER; setPadding(dp(28), dp(14), dp(28), 0)
         })
@@ -759,10 +824,10 @@ class MainActivity : Activity() {
                         else Templates.all.count { categoryOf(it) == cat }
             val chip = tv("$cat  ·  $count", 13f, if (selected) Color.WHITE else navy, true).apply {
                 background = rounded(if (selected) navy else cardBg, 24,
-                    if (selected) navy else border)
+                    if (selected) navy else 0xFF98A2B3.toInt())
                 gravity = Gravity.CENTER
                 setPadding(dp(16), 0, dp(16), 0)
-                layoutParams = lp(-2, dp(40), r = 8)
+                layoutParams = lp(-2, dp(44), r = 8)
                 isClickable = true; isFocusable = true
                 contentDescription = "category-$cat"
                 setOnClickListener {
@@ -892,7 +957,7 @@ class MainActivity : Activity() {
         titles.addView(tv("Design yours", 25f, navy, true).apply { setPadding(0, dp(4), 0, 0) })
         head.addView(titles)
         val chip = hRow(Gravity.CENTER).apply {
-            background = rounded(goldTint, 24, gold)
+            background = rounded(goldTint, 24, 0xFF8A6D10.toInt())
             setPadding(dp(13), dp(9), dp(10), dp(9))
             isClickable = true; contentDescription = "change-template"
             setOnClickListener { showScreen(1) }
@@ -900,7 +965,7 @@ class MainActivity : Activity() {
         chip.addView(IconView(this, "grid", goldDeep, dp(15)).apply {
             layoutParams = lp(dp(15), dp(15), r = 6)
         })
-        editorTemplateChip = tv(Templates.all[templateIdx].name, 12.5f, navy, true)
+        editorTemplateChip = tv(Templates.all[templateIdx].name, 12.5f, 0xFF5C4700.toInt(), true)
         chip.addView(editorTemplateChip)
         chip.addView(IconView(this, "chevron", goldDeep, dp(14)).apply {
             layoutParams = lp(dp(14), dp(14), l = 3)
@@ -1025,6 +1090,14 @@ class MainActivity : Activity() {
         badgeScroll.addView(badgeRow)
         design.addView(badgeScroll)
         rebuildBadgeRow()
+        design.addView(divider())
+        design.addView(eyebrow("Background image", muted).apply { setPadding(0, 0, 0, dp(4)) })
+        design.addView(tv("Upload your own background photo or artwork. It fills the whole " +
+            "certificate behind the design — slide the opacity until the text stays perfectly readable.",
+            13f, muted, lineMul = 1.4f))
+        bgCol = vCol().apply { setPadding(0, dp(6), 0, 0) }
+        design.addView(bgCol)
+        rebuildBgControls()
         col.addView(design)
 
         // ---- logo & signatures ----
@@ -1049,12 +1122,12 @@ class MainActivity : Activity() {
         val bar = hRow().apply { setPadding(dp(16), dp(10), dp(16), dp(12)) }
         bar.addView(ghostBtn("PNG", "download") {
             saveFile("${safe(data().recipient)}-certificate.png", "image/png") { pngBytes(render()) }
-        }.apply { layoutParams = lp(0, dp(52), weight = 1f, r = 6) })
+        }.apply { layoutParams = lp(0, dp(54), weight = 1f, r = 6) })
         bar.addView(primaryBtn("Download PDF", "download", goldBtn = true) {
             saveFile("${safe(data().recipient)}-certificate.pdf", "application/pdf") {
                 pdfBytes(listOf(render()))
             }
-        }.apply { layoutParams = lp(0, dp(52), weight = 1.4f, l = 6) })
+        }.apply { layoutParams = lp(0, dp(54), weight = 1.4f, l = 6) })
         barWrap.addView(bar)
         root.addView(barWrap)
         return root
@@ -1093,7 +1166,7 @@ class MainActivity : Activity() {
                 if (multi) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0
             contentDescription = "field-$key"
             setOnFocusChangeListener { _, hasFocus ->
-                background = rounded(fieldBg, 12, if (hasFocus) gold else border,
+                background = rounded(fieldBg, 12, if (hasFocus) goldDeep else 0xFFB9AF93.toInt(),
                     if (hasFocus) 2 else 1)
             }
             addTextChangedListener(object : android.text.TextWatcher {
@@ -1159,7 +1232,7 @@ class MainActivity : Activity() {
             background = oval(color)
             layoutParams = FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER)
         }
-        if (selected) dot.addView(tv("✓", 17f, checkColor, true).apply {
+        if (selected) dot.addView(tv("✓", 17f, if (Color.luminance(color) > 0.35f) navy else checkColor, true).apply {
             layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)
         })
         ring.addView(dot)
@@ -1251,18 +1324,14 @@ class MainActivity : Activity() {
         })
         uploadCol.addView(uploadCard("signature", "Signature 2", "PNG only · optional second signatory",
             sig2, sig2Name, 103, "image/png") { sig2 = null; sig2Name = "" })
-        if (logo != null || sig1 != null || sig2 != null) {
-            val clear = tv("Remove all images", 13f, red, true).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(14), 0, dp(2))
-                isClickable = true; contentDescription = "remove-all-images"
-                setOnClickListener {
-                    logo = null; sig1 = null; sig2 = null
-                    logoName = ""; sig1Name = ""; sig2Name = ""
-                    uploadStatus.text = "Images removed"
-                    rebuildUploads(); refreshPreview()
-                }
-            }
+        if (logo != null || sig1 != null || sig2 != null || bgImage != null) {
+            val clear = appBtn("Remove all images", null, BtnStyle.DANGER, small = true) {
+                logo = null; sig1 = null; sig2 = null; bgImage = null; bgName = ""
+                logoName = ""; sig1Name = ""; sig2Name = ""
+                rebuildBgControls()
+                uploadStatus.text = "Images removed"
+                rebuildUploads(); refreshPreview()
+            }.apply { layoutParams = lp(-1, dp(48), t = 14) }
             uploadCol.addView(clear)
         }
     }
@@ -1302,25 +1371,112 @@ class MainActivity : Activity() {
             .apply { setPadding(0, dp(2), 0, 0) })
         row.addView(texts)
         val actions = vCol().apply { gravity = Gravity.END }
-        actions.addView(tv(if (bmp != null) "Replace" else "Upload", 13f, Color.WHITE, true).apply {
-            background = rounded(navy, 12)
-            gravity = Gravity.CENTER
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            minHeight = dp(48); minWidth = dp(96)
-            isClickable = true; contentDescription = "upload-$title"
-            setOnClickListener { pick(code, mime) }
-        })
-        if (bmp != null) actions.addView(tv("Remove", 12f, red, true).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(10), dp(8), dp(10), dp(2))
-            isClickable = true; contentDescription = "remove-$title"
-            setOnClickListener {
-                onRemove(); uploadStatus.text = "$title removed"
-                rebuildUploads(); refreshPreview()
-            }
-        })
+        actions.addView(appBtn(if (bmp != null) "Replace" else "Upload", "upload",
+            BtnStyle.PRIMARY, small = true) { pick(code, mime) }
+            .apply { minimumWidth = dp(134); layoutParams = lp(dp(134), dp(48)) })
+        if (bmp != null) actions.addView(appBtn("Remove", null, BtnStyle.DANGER, small = true) {
+            onRemove(); uploadStatus.text = "$title removed"
+            rebuildUploads(); refreshPreview()
+        }.apply { minimumWidth = dp(134); layoutParams = lp(dp(134), dp(48), t = 8) })
         row.addView(actions)
         return row
+    }
+
+    // ---- background image + opacity ----
+    private fun rebuildBgControls() {
+        if (!::bgCol.isInitialized) return
+        bgCol.removeAllViews()
+        val row = hRow().apply { setPadding(0, dp(8), 0, dp(4)) }
+        val thumbBox = FrameLayout(this).apply {
+            background = rounded(Color.WHITE, 12, border)
+            layoutParams = lp(dp(72), dp(52), r = 12)
+        }
+        if (bgImage != null) {
+            thumbBox.addView(ImageView(this).apply {
+                setImageBitmap(bgImage); scaleType = ImageView.ScaleType.CENTER_CROP
+                alpha = 0.35f + bgOpacity * 0.65f
+                clipRounded(this, 12)
+                layoutParams = FrameLayout.LayoutParams(-1, -1)
+            })
+        } else {
+            thumbBox.addView(IconView(this, "image", faint, dp(26)).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER)
+            })
+        }
+        row.addView(thumbBox)
+        val texts = vCol().apply { layoutParams = lp(0, -2, weight = 1f) }
+        texts.addView(tv(if (bgImage != null) "Background applied" else "No background image",
+            14.5f, navy, true))
+        texts.addView(tv(if (bgImage != null && bgName.isNotBlank()) bgName
+            else "Any image · fills the certificate, centre-cropped",
+            12f, if (bgImage != null) green else muted).apply {
+            setPadding(0, dp(3), 0, 0); maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        })
+        row.addView(texts)
+        val actions = vCol().apply { gravity = Gravity.END }
+        actions.addView(appBtn(if (bgImage != null) "Replace" else "Upload", "upload",
+            BtnStyle.PRIMARY, small = true) { pick(105, "image/*") }
+            .apply { minimumWidth = dp(134); layoutParams = lp(dp(134), dp(48)) })
+        if (bgImage != null) actions.addView(appBtn("Remove", null, BtnStyle.DANGER, small = true) {
+            bgImage = null; bgName = ""
+            uploadStatus.text = "Background image removed"
+            rebuildBgControls(); rebuildUploads(); refreshPreview()
+        }.apply { minimumWidth = dp(134); layoutParams = lp(dp(134), dp(48), t = 8) })
+        row.addView(actions)
+        bgCol.addView(row)
+
+        // opacity slider (enabled once an image is chosen)
+        val pct = (bgOpacity * 100).toInt()
+        val sliderHead = hRow().apply { setPadding(0, dp(14), 0, dp(2)) }
+        sliderHead.addView(tv("Background opacity", 14f, navy, true)
+            .apply { layoutParams = lp(0, -2, weight = 1f) })
+        val pctLabel = pill("$pct%", if (bgImage != null) navy else 0xFFEAECF0.toInt(),
+            if (bgImage != null) Color.WHITE else 0xFF475467.toInt())
+        pctLabel.contentDescription = "bg-opacity-value"
+        sliderHead.addView(pctLabel)
+        bgCol.addView(sliderHead)
+        val seek = SeekBar(this).apply {
+            max = 100; progress = pct
+            isEnabled = bgImage != null
+            contentDescription = "bg-opacity-slider"
+            progressTintList = ColorStateList.valueOf(goldDeep)
+            progressBackgroundTintList = ColorStateList.valueOf(0xFFD0D5DD.toInt())
+            thumbTintList = ColorStateList.valueOf(navy)
+            layoutParams = lp(-1, dp(48))
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, v: Int, fromUser: Boolean) {
+                    bgOpacity = v / 100f
+                    pctLabel.text = "$v%"
+                    if (fromUser) refreshPreviewDebounced()
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) { refreshPreview() }
+            })
+        }
+        bgCol.addView(seek)
+        val scale = hRow()
+        scale.addView(tv("0% invisible", 11.5f, muted, true)
+            .apply { layoutParams = lp(0, -2, weight = 1f) })
+        scale.addView(tv("100% full photo", 11.5f, muted, true))
+        bgCol.addView(scale)
+        // quick presets
+        val presets = hRow().apply { setPadding(0, dp(12), 0, dp(2)) }
+        listOf(10, 25, 40, 60, 85).forEachIndexed { i, v ->
+            val active = bgImage != null && pct == v
+            presets.addView(appBtn("$v%", null,
+                if (active) BtnStyle.PRIMARY else BtnStyle.SECONDARY,
+                enabled = bgImage != null, small = true) {
+                bgOpacity = v / 100f; rebuildBgControls(); refreshPreview()
+            }.apply {
+                layoutParams = lp(0, dp(48), weight = 1f,
+                    l = if (i == 0) 0 else 4, r = if (i == 4) 0 else 4)
+            })
+        }
+        bgCol.addView(presets)
+        if (bgImage == null) bgCol.addView(tv(
+            "Upload an image to enable the opacity slider. 20–35% keeps text readable on most photos.",
+            12f, muted, lineMul = 1.4f).apply { setPadding(0, dp(10), 0, 0) })
     }
 
     // ================= BATCH =================
@@ -1344,15 +1500,10 @@ class MainActivity : Activity() {
         dsTexts.addView(eyebrow("Batch will use", muted))
         batchDesignLabel = tv("", 15f, navy, true).apply { setPadding(0, dp(4), 0, 0) }
         dsTexts.addView(batchDesignLabel)
-        dsTexts.addView(tv("Font, accent, badge, logo & signatures from the Editor",
+        dsTexts.addView(tv("Font, accent, badge, background, logo & signatures from the Editor",
             12f, muted, lineMul = 1.35f).apply { setPadding(0, dp(3), 0, 0) })
         dsRow.addView(dsTexts)
-        dsRow.addView(tv("Change", 13f, goldDeep, true).apply {
-            background = rounded(goldTint, 12)
-            setPadding(dp(13), dp(10), dp(13), dp(10))
-            isClickable = true; contentDescription = "batch-change-template"
-            setOnClickListener { showScreen(1) }
-        })
+        dsRow.addView(appBtn("Change", "grid", BtnStyle.TONAL, small = true) { showScreen(1) })
         designStrip.addView(dsRow)
         col.addView(designStrip)
 
@@ -1432,6 +1583,8 @@ class MainActivity : Activity() {
             13f, muted, lineMul = 1.45f).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0)
         })
+        drop.addView(appBtn("Choose file", "upload", BtnStyle.PRIMARY) { pick(104, "*/*") }
+            .apply { layoutParams = lp(-1, dp(54), t = 18) })
         col.addView(drop)
 
         // loaded summary + rows preview
@@ -1448,7 +1601,7 @@ class MainActivity : Activity() {
         actionsCard.addView(batchActions)
         col.addView(actionsCard)
 
-        col.addView(tv("CertificateMitra v2.0 · Batch files are processed on this device only",
+        col.addView(tv("CertificateMitra v2.1 · Batch files are processed on this device only",
             11.5f, faint).apply {
             gravity = Gravity.CENTER; setPadding(dp(24), dp(14), dp(24), 0)
         })
@@ -1473,6 +1626,8 @@ class MainActivity : Activity() {
         c.addView(top)
         c.addView(tv(title, 14.5f, navy, true).apply { setPadding(0, dp(11), 0, 0) })
         c.addView(tv(sub, 11.5f, muted).apply { setPadding(0, dp(3), 0, 0) })
+        c.addView(appBtn("Download", "download", BtnStyle.TONAL, small = true) { click() }
+            .apply { layoutParams = lp(-1, dp(48), t = 12) })
         return c
     }
 
@@ -1496,14 +1651,9 @@ class MainActivity : Activity() {
                 ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
             })
             row.addView(texts)
-            row.addView(tv("Clear", 13f, red, true).apply {
-                background = rounded(0xFFFDECEA.toInt(), 12)
-                setPadding(dp(13), dp(10), dp(13), dp(10))
-                isClickable = true; contentDescription = "batch-clear"
-                setOnClickListener {
-                    batchRows = emptyList(); batchFileName = ""
-                    rebuildBatch(); toast("Batch cleared")
-                }
+            row.addView(appBtn("Clear", null, BtnStyle.DANGER, small = true) {
+                batchRows = emptyList(); batchFileName = ""
+                rebuildBatch(); toast("Batch cleared")
             })
             summary.addView(row)
             batchSummary.addView(summary)
@@ -1576,14 +1726,12 @@ class MainActivity : Activity() {
 
         val zipBtn = primaryBtn(
             if (loaded) "Batch ZIP · ${batchRows.size} PNGs" else "Batch ZIP (PNGs)",
-            "archive", goldBtn = true) { batchZip() }
-        zipBtn.alpha = if (loaded) 1f else 0.45f
+            "archive", goldBtn = true, enabled = loaded) { batchZip() }
         zipBtn.layoutParams = lp(-1, dp(54))
         batchActions.addView(zipBtn)
         val pdfBtn = primaryBtn(
             if (loaded) "Batch PDF · ${batchRows.size} pages" else "Batch PDF",
-            "file") { batchPdf() }
-        pdfBtn.alpha = if (loaded) 1f else 0.45f
+            "file", enabled = loaded) { batchPdf() }
         pdfBtn.layoutParams = lp(-1, dp(54), t = 10)
         batchActions.addView(pdfBtn)
         if (!loaded) batchActions.addView(tv("Upload a file above to enable these.",
@@ -1619,24 +1767,32 @@ class MainActivity : Activity() {
         val uri = data?.data ?: return
         try {
             when (requestCode) {
-                101, 102, 103 -> {
+                101, 102, 103, 105 -> {
                     val bytes = contentResolver.openInputStream(uri)!!.readBytes()
-                    if (requestCode != 101) {
+                    if (requestCode == 102 || requestCode == 103) {
                         val isPng = bytes.size > 8 && bytes[0] == 0x89.toByte() &&
                             bytes[1] == 'P'.code.toByte() && bytes[2] == 'N'.code.toByte() &&
                             bytes[3] == 'G'.code.toByte()
                         if (!isPng) { toast("Signature must be a PNG file only"); return }
                     }
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    var bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                         ?: run { toast("Could not read image"); return }
+                    // cap background size so batch rendering stays memory-light
+                    if (requestCode == 105 && maxOf(bmp.width, bmp.height) > 1920) {
+                        val sc = 1920f / maxOf(bmp.width, bmp.height)
+                        bmp = Bitmap.createScaledBitmap(bmp,
+                            (bmp.width * sc).toInt().coerceAtLeast(1),
+                            (bmp.height * sc).toInt().coerceAtLeast(1), true)
+                    }
                     val name = fileName(uri)
                     when (requestCode) {
                         101 -> { logo = bmp; logoName = name }
                         102 -> { sig1 = bmp; sig1Name = name }
-                        else -> { sig2 = bmp; sig2Name = name }
+                        103 -> { sig2 = bmp; sig2Name = name }
+                        else -> { bgImage = bmp; bgName = name }
                     }
                     uploadStatus.text = "Loaded: $name"
-                    rebuildUploads(); refreshPreview()
+                    rebuildUploads(); rebuildBgControls(); refreshPreview()
                 }
                 104 -> {
                     val name = fileName(uri)
@@ -1851,6 +2007,7 @@ class HeroDecorView(context: android.content.Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        paint.style = Paint.Style.STROKE
         val w = width.toFloat(); val h = height.toFloat()
         paint.color = 0xFFC9A227.toInt()
         // seal rings, top-right, partly cropped

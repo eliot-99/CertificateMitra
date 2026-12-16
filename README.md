@@ -7,6 +7,7 @@ Professional certificate generator for organizations — Android, native Kotlin.
 - Single certificate: PNG / PDF download
 - Batch from Excel (.xlsx) / CSV: ZIP of PNGs or multi-page PDF
 - Organization logo upload; signatory signatures PNG-only (validated)
+- Custom background image upload with opacity slider (preview/PNG/PDF/batch)
 - Editable organization, title, recipient, course, achievement, body, date, certificate ID, signatories, font, accent colour
 - Demo batch Excel/CSV included in app and website
 - On-device only, no account
@@ -18,4 +19,4 @@ Professional certificate generator for organizations — Android, native Kotlin.
 `bash native/build.sh` (manual aapt2 + Kotlin + d8 toolchain, no Gradle)
 `bash robo-test/run.sh` renders all 8 templates and tests Excel/CSV parsing.
 
-Version: 2.0
+Version: 2.1

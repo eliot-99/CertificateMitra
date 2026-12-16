@@ -62,7 +62,7 @@ private class Ctx(
     val c: Canvas, val d: CertData, val t: Template, val accent: Int,
     val accentOverridden: Boolean, val logo: Bitmap?, val sig1: Bitmap?,
     val sig2: Bitmap?, val badge: Bitmap?, val fontStyle: Int,
-    val w: Int, val h: Int
+    val w: Int, val h: Int, val bgImage: Bitmap? = null, val bgOpacity: Float = 0f
 ) {
     val W = w.toFloat(); val H = h.toFloat()
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -391,19 +391,35 @@ private class Ctx(
 }
 
 object CertRenderer {
+    @JvmOverloads
     fun render(d: CertData, t: Template, logo: Bitmap?, sig1: Bitmap?, sig2: Bitmap?,
                fontStyle: Int = 0, accentOverride: Int? = null, w: Int = 1754, h: Int = 1240,
-               badge: Bitmap? = null): Bitmap {
+               badge: Bitmap? = null, bgImage: Bitmap? = null, bgOpacity: Float = 0f): Bitmap {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val r = Ctx(Canvas(bmp), d, t, accentOverride ?: t.accent, accentOverride != null,
-            logo, sig1, sig2, badge, fontStyle, w, h)
+            logo, sig1, sig2, badge, fontStyle, w, h, bgImage, bgOpacity)
         r.c.drawColor(t.bg)
+        drawBackground(r)
         when (t.style) {
             1 -> royalNavy(r); 2 -> emerald(r); 3 -> crimson(r); 4 -> swiss(r)
             5 -> corporate(r); 6 -> vintage(r); 7 -> violet(r); 8 -> ocean(r)
             9 -> sunset(r); 10 -> blackGold(r); 11 -> academic(r); else -> classic(r)
         }
         return bmp
+    }
+
+    /** User background photo: full-bleed centre-crop over the template base
+     *  colour, alpha = chosen opacity. Layout, decorations and text draw on
+     *  top, so preview / PNG / PDF / batch all honour it identically. */
+    private fun drawBackground(r: Ctx) {
+        val img = r.bgImage ?: return
+        val alpha = (r.bgOpacity.coerceIn(0f, 1f) * 255).toInt()
+        if (alpha <= 0) return
+        val scale = max(r.W / img.width, r.H / img.height)
+        val dw = img.width * scale; val dh = img.height * scale
+        val x0 = (r.W - dw) / 2; val y0 = (r.H - dh) / 2
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { this.alpha = alpha }
+        r.c.drawBitmap(img, null, RectF(x0, y0, x0 + dw, y0 + dh), paint)
     }
 
     // ---------------------------------------------------------------- 0
@@ -693,7 +709,8 @@ object CertRenderer {
         r.p.shader = RadialGradient(W / 2, H / 2, W * 0.72f,
             intArrayOf(r.mix(t.bg, Color.WHITE, 0.35f), t.bg, r.mix(t.bg, 0xFF8A6A34.toInt(), 0.45f)),
             floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP)
-        r.c.drawRect(0f, 0f, W, H, r.p); r.p.shader = null
+        if (r.bgImage != null) r.p.alpha = 178
+        r.c.drawRect(0f, 0f, W, H, r.p); r.p.shader = null; r.p.alpha = 255
         r.stroke(t.primary, H * 0.0045f); r.c.drawRect(W * 0.038f, H * 0.050f, W * 0.962f, H * 0.950f, r.p)
         r.stroke(r.accent, H * 0.0018f); r.c.drawRect(W * 0.050f, H * 0.066f, W * 0.950f, H * 0.934f, r.p)
         // ornate scroll corners
@@ -729,7 +746,8 @@ object CertRenderer {
         r.p.shader = LinearGradient(0f, 0f, W, H,
             intArrayOf(0xFF2A0A4A.toInt(), 0xFF1B0733.toInt(), 0xFF12042A.toInt()),
             floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-        r.c.drawRect(0f, 0f, W, H, r.p); r.p.shader = null
+        if (r.bgImage != null) r.p.alpha = 178
+        r.c.drawRect(0f, 0f, W, H, r.p); r.p.shader = null; r.p.alpha = 255
         // concentric rings, top-right + bottom-left (flat strokes)
         for ((cx, cy) in listOf(W * 1.02f to -H * 0.06f, -W * 0.02f to H * 1.06f)) {
             for (i in 0..4) {

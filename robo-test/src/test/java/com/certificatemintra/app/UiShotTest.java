@@ -22,7 +22,7 @@ import java.util.*;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = 34, qualifiers = "w390dp-h844dp-xhdpi")
 public class UiShotTest {
-  static final String OUT = "/home/hatch/workspace/certificatemintra-app/qa/ui-v2/";
+  static final String OUT = "/home/hatch/workspace/certificatemintra-app/qa/ui-v21/";
   Activity a;
 
   View find(View v, String desc) {
@@ -103,6 +103,9 @@ public class UiShotTest {
 
     a = Robolectric.buildActivity(MainActivity.class).create().start().resume().get();
     layout();
+    shot("00-splash");
+    org.robolectric.shadows.ShadowLooper.idleMainLooper(2, java.util.concurrent.TimeUnit.SECONDS);
+    layout();
     shot("01-home");
     scrollBy(1250); shot("02-home-scroll");
     scrollBy(2500); shot("02b-home-bottom");
@@ -111,6 +114,20 @@ public class UiShotTest {
     nav("nav-editor"); shot("05-editor");
     scrollBy(2350); shot("06-editor-design");
     scrollBy(3450); shot("07-editor-uploads");
+    // background image state: inject generated photo, rebuild controls, shoot
+    Bitmap bgImg = Bitmap.createBitmap(900, 640, Bitmap.Config.ARGB_8888);
+    Canvas bc2 = new Canvas(bgImg);
+    android.graphics.Paint bp2 = new android.graphics.Paint();
+    bp2.setShader(new android.graphics.LinearGradient(0,0,900,640,0xFF0E7C86,0xFFF59E0B,android.graphics.Shader.TileMode.CLAMP));
+    bc2.drawRect(0,0,900,640,bp2); bp2.setShader(null); bp2.setColor(0xFFFFFFFF); bc2.drawCircle(730,130,105,bp2);
+    Field fbg = MainActivity.class.getDeclaredField("bgImage"); fbg.setAccessible(true); fbg.set(a, bgImg);
+    Field fbn = MainActivity.class.getDeclaredField("bgName"); fbn.setAccessible(true); fbn.set(a, "campus-photo.jpg");
+    Field fbo = MainActivity.class.getDeclaredField("bgOpacity"); fbo.setAccessible(true); fbo.setFloat(a, 0.35f);
+    Method rbg = MainActivity.class.getDeclaredMethod("rebuildBgControls"); rbg.setAccessible(true); rbg.invoke(a);
+    Method rp = MainActivity.class.getDeclaredMethod("refreshPreview"); rp.setAccessible(true); rp.invoke(a);
+    scrollBy(0); shot("07b-editor-bg-preview");
+    scrollBy(3550); shot("07c-editor-bg-controls");
+    scrollBy(4450); shot("07d-editor-uploads");
     nav("nav-batch"); shot("08-batch");
     scrollBy(1300); shot("09-batch-scroll");
 
