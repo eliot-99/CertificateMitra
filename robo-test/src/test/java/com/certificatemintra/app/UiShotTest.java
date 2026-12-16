@@ -1,0 +1,139 @@
+package com.certificatemintra.app;
+import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ScrollView;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.*;
+
+@RunWith(RobolectricTestRunner.class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = 34, qualifiers = "w390dp-h844dp-xhdpi")
+public class UiShotTest {
+  static final String OUT = "/home/hatch/workspace/certificatemintra-app/qa/ui-v2/";
+  Activity a;
+
+  View find(View v, String desc) {
+    if (desc.equals(String.valueOf(v.getContentDescription()))) return v;
+    if (v instanceof ViewGroup) {
+      ViewGroup g = (ViewGroup) v;
+      for (int i = 0; i < g.getChildCount(); i++) {
+        View r = find(g.getChildAt(i), desc);
+        if (r != null) return r;
+      }
+    }
+    return null;
+  }
+  ScrollView visibleScroll(View v) {
+    if (v instanceof ScrollView && v.getVisibility() == View.VISIBLE
+        && v.getWidth() > 0 && v.getHeight() > 200) {
+      boolean shown = true;
+      View cur = v;
+      while (cur != null) {
+        if (cur.getVisibility() != View.VISIBLE) { shown = false; break; }
+        Object par = cur.getParent();
+        cur = (par instanceof View) ? (View) par : null;
+      }
+      if (shown) return (ScrollView) v;
+    }
+    if (v instanceof ViewGroup) {
+      ViewGroup g = (ViewGroup) v;
+      for (int i = 0; i < g.getChildCount(); i++) {
+        ScrollView r = visibleScroll(g.getChildAt(i));
+        if (r != null) return r;
+      }
+    }
+    return null;
+  }
+  View root() {
+    return ((ViewGroup) a.findViewById(android.R.id.content)).getChildAt(0);
+  }
+  void layout() {
+    View r = root();
+    int w = 780, h = 1688; // 390x844 dp at xhdpi
+    r.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+              View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
+    r.layout(0, 0, w, h);
+  }
+  void shot(String name) throws Exception {
+    org.robolectric.shadows.ShadowLooper.idleMainLooper();
+    layout();
+    Bitmap b = Bitmap.createBitmap(780, 1688, Bitmap.Config.ARGB_8888);
+    root().draw(new Canvas(b));
+    File f = new File(OUT + name + ".png");
+    try (FileOutputStream o = new FileOutputStream(f)) {
+      b.compress(Bitmap.CompressFormat.PNG, 100, o);
+    }
+    System.out.println(name + " " + f.length());
+  }
+  void nav(String desc) {
+    View v = find(root(), desc);
+    if (v == null) throw new AssertionError("missing " + desc);
+    v.performClick();
+    org.robolectric.shadows.ShadowLooper.idleMainLooper();
+    layout();
+  }
+  void scrollBy(int px) {
+    ScrollView sv = visibleScroll(root());
+    if (sv != null) { sv.scrollTo(0, px); layout(); }
+    else System.out.println("no scrollview found");
+  }
+
+  @Test public void shootUi() throws Exception {
+    // make native/assets visible to AssetManager (badges + demo files)
+    try {
+      Method m = android.content.res.AssetManager.class
+          .getDeclaredMethod("addAssetPath", String.class);
+      m.setAccessible(true);
+      m.invoke(RuntimeEnvironment.getApplication().getAssets(),
+          "/tmp/cm-assets.zip");
+    } catch (Exception e) { System.out.println("addAssetPath failed: " + e); }
+
+    a = Robolectric.buildActivity(MainActivity.class).create().start().resume().get();
+    layout();
+    shot("01-home");
+    scrollBy(1250); shot("02-home-scroll");
+    scrollBy(2500); shot("02b-home-bottom");
+    nav("nav-templates"); shot("03-templates");
+    scrollBy(1100); shot("04-templates-scroll");
+    nav("nav-editor"); shot("05-editor");
+    scrollBy(2350); shot("06-editor-design");
+    scrollBy(3450); shot("07-editor-uploads");
+    nav("nav-batch"); shot("08-batch");
+    scrollBy(1300); shot("09-batch-scroll");
+
+    // loaded batch state via reflection (UI-only verification)
+    List<Map<String,String>> rows = new ArrayList<>();
+    String[][] data = {
+      {"Aarav Sharma","Advanced Python","CM-2026-001","16 December 2026"},
+      {"Priya Nair","Data Science Bootcamp","CM-2026-002","16 December 2026"},
+      {"Rohan Mehta","Web Development","CM-2026-003","17 December 2026"},
+      {"Sneha Kulkarni","UI Design Basics","CM-2026-004","17 December 2026"}};
+    for (String[] d : data) {
+      Map<String,String> r = new HashMap<>();
+      r.put("name", d[0]); r.put("course", d[1]);
+      r.put("certificate_id", d[2]); r.put("date", d[3]);
+      rows.add(r);
+    }
+    Field fr = MainActivity.class.getDeclaredField("batchRows");
+    fr.setAccessible(true); fr.set(a, rows);
+    Field fn = MainActivity.class.getDeclaredField("batchFileName");
+    fn.setAccessible(true); fn.set(a, "students-december.xlsx");
+    Method rb = MainActivity.class.getDeclaredMethod("rebuildBatch");
+    rb.setAccessible(true); rb.invoke(a);
+    scrollBy(1150); shot("10-batch-loaded");
+    scrollBy(2600); shot("11-batch-actions");
+  }
+}

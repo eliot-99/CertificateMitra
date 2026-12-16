@@ -2,7 +2,8 @@
 
 Professional certificate generator for organizations — Android, native Kotlin.
 
-- 8 original premium templates (guilloche border, rosette corners, foil seal, watermark, microtext)
+- 12 structurally distinct original templates (sidebar, Swiss poster, diagonal, wave, sunset arc, dark luxury, academic crest and more)
+- Premium v2 UI: Home / Templates / Editor / Batch bottom navigation, template gallery with search + categories
 - Single certificate: PNG / PDF download
 - Batch from Excel (.xlsx) / CSV: ZIP of PNGs or multi-page PDF
 - Organization logo upload; signatory signatures PNG-only (validated)
@@ -17,4 +18,4 @@ Professional certificate generator for organizations — Android, native Kotlin.
 `bash native/build.sh` (manual aapt2 + Kotlin + d8 toolchain, no Gradle)
 `bash robo-test/run.sh` renders all 8 templates and tests Excel/CSV parsing.
 
-Version: 1.0
+Version: 2.0

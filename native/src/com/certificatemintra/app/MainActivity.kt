@@ -1,11 +1,15 @@
 package com.certificatemintra.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.*
+import android.graphics.drawable.GradientDrawable
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.*
@@ -13,195 +17,1602 @@ import android.widget.*
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.math.abs
 
+/**
+ * CertificateMitra v2.0 — premium programmatic UI (no Compose).
+ * Four screens behind a bottom navigation bar: Home / Templates / Editor / Batch.
+ * All v1 behaviour is preserved: fields, PNG-only signatures, logo, single
+ * PNG/PDF download, Excel/CSV batch (demo + upload + ZIP/PDF), badge, font, accent.
+ * Template count is never assumed; a future Template.category is read
+ * reflectively so this file compiles against both the old and new model.
+ */
 class MainActivity : Activity() {
-    private val navy = 0xFF0B1F3A.toInt(); private val gold = 0xFFC9A227.toInt()
-    private val bg = 0xFFF4F1E8.toInt(); private val cardBg = Color.WHITE; private val ink = 0xFF17202A.toInt(); private val muted = 0xFF6B7280.toInt()
-    private var templateIdx = 0; private var fontStyle = 0; private var accent: Int? = null
-    private var logo: Bitmap? = null; private var sig1: Bitmap? = null; private var sig2: Bitmap? = null
+
+    // ---- design tokens ----
+    private val navy = 0xFF0B1F3A.toInt()
+    private val navy2 = 0xFF16305A.toInt()
+    private val gold = 0xFFC9A227.toInt()
+    private val goldDeep = 0xFF9A7B14.toInt()
+    private val goldTint = 0xFFF6EED6.toInt()
+    private val bg = 0xFFF6F3EC.toInt()
+    private val cardBg = Color.WHITE
+    private val ink = 0xFF17202A.toInt()
+    private val muted = 0xFF667085.toInt()
+    private val faint = 0xFF98A2B3.toInt()
+    private val border = 0xFFE7E0CE.toInt()
+    private val fieldBg = 0xFFFBFAF5.toInt()
+    private val green = 0xFF047857.toInt()
+    private val red = 0xFFB42318.toInt()
+
+    // ---- state (v1 semantics preserved) ----
+    private var templateIdx = 0
+    private var fontStyle = 0
+    private var accent: Int? = null
+    private var logo: Bitmap? = null
+    private var sig1: Bitmap? = null
+    private var sig2: Bitmap? = null
+    private var logoName = ""; private var sig1Name = ""; private var sig2Name = ""
     private var badgeChoice: String? = null
     private var batchRows: List<Map<String, String>> = emptyList()
+    private var batchFileName = ""
     private val fields = mutableMapOf<String, EditText>()
-    private lateinit var preview: ImageView; private lateinit var status: TextView; private lateinit var batchStatus: TextView
     private var pendingSave: (() -> ByteArray)? = null
-    private val templateViews = mutableListOf<ImageView>()
+    private var screen = 0
+    private var searchQuery = ""
+    private var categoryFilter = "All"
 
+    // ---- view refs ----
+    private val screens = mutableListOf<View>()
+    private val navItems = mutableListOf<LinearLayout>()
+    private val navIcons = mutableListOf<IconView>()
+    private val navLabels = mutableListOf<TextView>()
+    private val navDots = mutableListOf<View>()
+    private lateinit var preview: ImageView
+    private lateinit var editorTemplateChip: TextView
+    private lateinit var featuredRow: LinearLayout
+    private lateinit var continueSub: TextView
+    private lateinit var templateGrid: LinearLayout
+    private lateinit var categoryRow: LinearLayout
+    private lateinit var templateCountLabel: TextView
+    private lateinit var fontRow: LinearLayout
+    private lateinit var accentRow: LinearLayout
+    private lateinit var badgeRow: LinearLayout
+    private lateinit var uploadCol: LinearLayout
+    private lateinit var uploadStatus: TextView
+    private lateinit var batchListCol: LinearLayout
+    private lateinit var batchSummary: LinearLayout
+    private lateinit var batchDesignLabel: TextView
+    private lateinit var batchDesignThumb: ImageView
+    private lateinit var batchActions: LinearLayout
+
+    private val thumbCache = arrayOfNulls<Bitmap>(Templates.all.size)
+    private val badgeCache = mutableMapOf<String, Bitmap?>()
+    private val handler = Handler(Looper.getMainLooper())
+    private var previewJob: Runnable? = null
+
+    // ================= small builders =================
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-    private fun tv(s: String, size: Float, color: Int = ink, bold: Boolean = false) = TextView(this).apply {
-        text = s; textSize = size; setTextColor(color); if (bold) setTypeface(typeface, Typeface.BOLD)
+    private fun screenWidthDp() = (resources.displayMetrics.widthPixels / resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: Int, radiusDp: Int, strokeColor: Int = 0, strokeDp: Int = 1) =
+        GradientDrawable().apply {
+            setColor(color); cornerRadius = dp(radiusDp).toFloat()
+            if (strokeColor != 0) setStroke(dp(strokeDp), strokeColor)
+        }
+
+    private fun oval(color: Int, strokeColor: Int = 0, strokeDp: Int = 1) =
+        GradientDrawable().apply {
+            shape = GradientDrawable.OVAL; setColor(color)
+            if (strokeColor != 0) setStroke(dp(strokeDp), strokeColor)
+        }
+
+    private fun lp(w: Int, h: Int, weight: Float = 0f, l: Int = 0, t: Int = 0, r: Int = 0, b: Int = 0) =
+        LinearLayout.LayoutParams(w, h, weight).apply { setMargins(dp(l), dp(t), dp(r), dp(b)) }
+
+    private fun tv(s: String, size: Float, color: Int = ink, bold: Boolean = false,
+                   spacing: Float = 0f, lineMul: Float = 1f) = TextView(this).apply {
+        text = s; textSize = size; setTextColor(color)
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+        if (spacing != 0f) letterSpacing = spacing
+        if (lineMul != 1f) setLineSpacing(0f, lineMul)
+        includeFontPadding = false
     }
-    private fun card(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(16), dp(18), dp(16))
-        background = android.graphics.drawable.GradientDrawable().apply { setColor(cardBg); cornerRadius = dp(16).toFloat(); setStroke(1, 0xFFE5E0D0.toInt()) }
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(16), dp(8), dp(16), dp(8)) }
+
+    private fun eyebrow(s: String, color: Int = goldDeep) =
+        tv(s.uppercase(), 11f, color, true, spacing = 0.14f)
+
+    private fun card(padH: Int = 18, padV: Int = 18, radius: Int = 20) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(padH), dp(padV), dp(padH), dp(padV))
+        background = rounded(cardBg, radius, border)
+        elevation = dp(1).toFloat()
+        layoutParams = lp(-1, -2, l = 16, t = 8, r = 16, b = 8)
     }
-    private fun field(parent: LinearLayout, key: String, label: String, value: String, multi: Boolean = false) {
-        parent.addView(tv(label, 12f, muted, true).apply { setPadding(0, dp(10), 0, dp(4)) })
-        val et = EditText(this).apply {
-            setText(value); textSize = 15f; setTextColor(ink); setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFF9F7F0.toInt()); cornerRadius = dp(10).toFloat(); setStroke(1, 0xFFDDD6C2.toInt()) }
-            if (multi) { minLines = 3; gravity = Gravity.TOP }
-            inputType = InputType.TYPE_CLASS_TEXT or if (multi) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0
+
+    private fun hRow(gravity: Int = Gravity.CENTER_VERTICAL) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; this.gravity = gravity
+    }
+
+    private fun vCol() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+    private fun clipRounded(v: View, radiusDp: Int): View {
+        v.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, dp(radiusDp).toFloat())
+            }
+        }
+        v.clipToOutline = true
+        return v
+    }
+
+    private fun spacer(h: Int) = View(this).apply { layoutParams = lp(-1, dp(h)) }
+
+    private fun divider() = View(this).apply {
+        setBackgroundColor(border); layoutParams = lp(-1, 1, t = 14, b = 14)
+    }
+
+    private fun pill(s: String, bgColor: Int, fg: Int) = tv(s, 11f, fg, true).apply {
+        background = rounded(bgColor, 20)
+        setPadding(dp(9), dp(4), dp(9), dp(4))
+    }
+
+    private fun primaryBtn(s: String, icon: String? = null, goldBtn: Boolean = false, click: () -> Unit): LinearLayout {
+        val row = hRow(Gravity.CENTER).apply {
+            background = rounded(if (goldBtn) gold else navy, 14)
+            setPadding(dp(16), dp(13), dp(16), dp(13))
+            isClickable = true; isFocusable = true
+            contentDescription = s
+            setOnClickListener { click() }
+        }
+        if (icon != null) row.addView(IconView(this, icon, if (goldBtn) navy else Color.WHITE, dp(18)).apply {
+            layoutParams = lp(dp(18), dp(18), r = 8)
+        })
+        row.addView(tv(s, 14.5f, if (goldBtn) navy else Color.WHITE, true))
+        return row
+    }
+
+    private fun ghostBtn(s: String, icon: String? = null, click: () -> Unit): LinearLayout {
+        val row = hRow(Gravity.CENTER).apply {
+            background = rounded(Color.WHITE, 14, border)
+            setPadding(dp(16), dp(13), dp(16), dp(13))
+            isClickable = true; isFocusable = true
+            contentDescription = s
+            setOnClickListener { click() }
+        }
+        if (icon != null) row.addView(IconView(this, icon, navy, dp(18)).apply {
+            layoutParams = lp(dp(18), dp(18), r = 8)
+        })
+        row.addView(tv(s, 14.5f, navy, true))
+        return row
+    }
+
+    private fun iconCircle(icon: String, tintBg: Int, tintFg: Int, sizeDp: Int = 44, iconDp: Int = 22): FrameLayout {
+        val f = FrameLayout(this).apply {
+            background = oval(tintBg)
+            layoutParams = lp(dp(sizeDp), dp(sizeDp))
+        }
+        f.addView(IconView(this, icon, tintFg, dp(iconDp)).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(iconDp), dp(iconDp), Gravity.CENTER)
+        })
+        return f
+    }
+
+    private fun sectionHead(parent: LinearLayout, eyebrowText: String, title: String, sub: String? = null) {
+        parent.addView(eyebrow(eyebrowText))
+        parent.addView(tv(title, 19f, navy, true).apply { setPadding(0, dp(4), 0, 0) })
+        if (sub != null) parent.addView(tv(sub, 13.5f, muted, lineMul = 1.35f).apply { setPadding(0, dp(5), 0, 0) })
+    }
+
+    private fun screenTitle(parent: LinearLayout, eyebrowText: String, title: String, sub: String) {
+        val col = vCol().apply { setPadding(dp(16), dp(18), dp(16), dp(4)) }
+        col.addView(eyebrow(eyebrowText))
+        col.addView(tv(title, 27f, navy, true).apply { setPadding(0, dp(5), 0, 0) })
+        col.addView(tv(sub, 14f, muted, lineMul = 1.4f).apply { setPadding(0, dp(6), 0, 0) })
+        parent.addView(col)
+    }
+
+    // ================= data / rendering (v1) =================
+    private fun data(): CertData {
+        fun f(k: String) = fields[k]?.text?.toString()?.trim() ?: ""
+        return CertData(f("org"), f("title"), f("recipient"), f("course"), f("achievement"),
+            f("body"), f("date"), f("certId"), f("sign1Name"), f("sign1Title"),
+            f("sign2Name"), f("sign2Title"))
+    }
+
+    /** v1 auto-badge mapping for the first 8 templates; any later template
+     *  falls back to the badge colour nearest its accent hue. Never crashes. */
+    private fun autoBadgeName(idx: Int): String {
+        val known = listOf("gold", "navy", "emerald", "red", "gold", "gold", "gold", "purple")
+        if (idx in known.indices) return known[idx]
+        val t = Templates.all.getOrNull(idx) ?: return "gold"
+        val options = listOf(
+            "gold" to 0xFFC9A227.toInt(), "navy" to 0xFF1D4ED8.toInt(),
+            "emerald" to 0xFF059669.toInt(), "red" to 0xFFDC2626.toInt(),
+            "purple" to 0xFF7C3AED.toInt())
+        fun hue(c: Int): Float { val hsv = FloatArray(3); Color.colorToHSV(c, hsv); return hsv[0] }
+        val target = hue(t.accent)
+        return options.minByOrNull { (_, c) ->
+            val d = abs(hue(c) - target); minOf(d, 360f - d)
+        }?.first ?: "gold"
+    }
+
+    private fun badgeBitmapFor(name: String): Bitmap? {
+        if (badgeCache.containsKey(name)) return badgeCache[name]
+        val bmp = try { BitmapFactory.decodeStream(assets.open("badge-$name.png")) }
+                  catch (e: Exception) { null }
+        badgeCache[name] = bmp
+        return bmp
+    }
+
+    private fun badgeBitmap(): Bitmap? = badgeBitmapFor(badgeChoice ?: autoBadgeName(templateIdx))
+
+    private fun render(d: CertData = data(), w: Int = 1754, h: Int = 1240) =
+        CertRenderer.render(d, Templates.all[templateIdx], logo, sig1, sig2,
+            fontStyle, accent, w, h, badgeBitmap())
+
+    private fun sampleData() = CertData().apply {
+        org = "Institute of Excellence"; recipient = "Aarav Sharma"
+        course = "Advanced Python Programming"; achievement = "Completed with Distinction"
+        sign1Name = "Dr. Priya Sen"; sign1Title = "Director"
+    }
+
+    private fun thumb(idx: Int): Bitmap {
+        thumbCache[idx]?.let { return it }
+        val bmp = CertRenderer.render(sampleData(), Templates.all[idx], null, null, null,
+            0, null, 526, 372, badgeBitmapFor(autoBadgeName(idx)))
+        thumbCache[idx] = bmp
+        return bmp
+    }
+
+    /** Reads Template.category if the model gains one; otherwise derives a
+     *  sensible category from style/name so filters work at any count. */
+    private fun categoryOf(t: Template): String {
+        try {
+            val v = t.javaClass.getMethod("getCategory").invoke(t)
+            val s = v?.toString()?.trim().orEmpty()
+            if (s.isNotBlank()) return s.replace('_', ' ').lowercase()
+                .replaceFirstChar { it.uppercase() }
+        } catch (e: Exception) { /* model has no category yet */ }
+        val n = t.name.lowercase()
+        return when {
+            "classic" in n || "vintage" in n || "heritage" in n || "gold" in n -> "Classic"
+            "corporate" in n || "royal" in n || "executive" in n || "business" in n -> "Corporate"
+            "minimal" in n || "modern" in n || "clean" in n || "simple" in n -> "Modern"
+            "emerald" in n || "crimson" in n || "violet" in n || "azure" in n ||
+                "rose" in n || "teal" in n || "colour" in n || "color" in n -> "Colour"
+            else -> when (t.style) {
+                0, 6 -> "Classic"; 1, 5 -> "Corporate"; 4, 7 -> "Modern"; 2, 3 -> "Colour"
+                else -> "More"
+            }
+        }
+    }
+
+    private fun refreshPreview() {
+        if (!::preview.isInitialized) return
+        preview.setImageBitmap(render(w = 1052, h = 744))
+        if (::editorTemplateChip.isInitialized)
+            editorTemplateChip.text = Templates.all[templateIdx].name
+        if (::continueSub.isInitialized) {
+            val d = data()
+            continueSub.text = "${Templates.all[templateIdx].name} · " +
+                d.recipient.ifBlank { "Recipient Name" }
+        }
+        if (::batchDesignLabel.isInitialized) {
+            batchDesignLabel.text = Templates.all[templateIdx].name +
+                " · " + categoryOf(Templates.all[templateIdx])
+            batchDesignThumb.setImageBitmap(thumb(templateIdx))
+        }
+    }
+
+    private fun refreshPreviewDebounced() {
+        previewJob?.let { handler.removeCallbacks(it) }
+        val job = Runnable { refreshPreview() }
+        previewJob = job
+        handler.postDelayed(job, 140)
+    }
+
+    // ================= scaffold =================
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = bg
+        window.navigationBarColor = Color.WHITE
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+            View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+
+        val root = vCol().apply { setBackgroundColor(bg) }
+        root.addView(topBar())
+
+        val content = FrameLayout(this)
+        val home = buildHome(); val templates = buildTemplates()
+        val editor = buildEditor(); val batch = buildBatch()
+        listOf(home, templates, editor, batch).forEach { content.addView(it); screens.add(it) }
+        root.addView(content, lp(-1, 0, weight = 1f))
+        root.addView(bottomNav())
+        setContentView(root)
+        showScreen(0)
+        refreshPreview()
+    }
+
+    private fun topBar(): LinearLayout {
+        val bar = hRow().apply {
+            setPadding(dp(16), dp(14), dp(16), dp(10))
+            setBackgroundColor(bg)
+        }
+        // seal mark: gold diamond inside navy rounded square (drawn, no emoji)
+        val mark = FrameLayout(this).apply {
+            background = rounded(navy, 12)
+            layoutParams = lp(dp(40), dp(40), r = 11)
+        }
+        mark.addView(IconView(this, "award", gold, dp(24)).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)
+        })
+        bar.addView(mark)
+        val names = vCol().apply { layoutParams = lp(0, -2, weight = 1f) }
+        names.addView(tv("CertificateMitra", 17.5f, navy, true))
+        names.addView(tv("Professional certificates, on-device", 11.5f, muted).apply {
+            setPadding(0, dp(2), 0, 0)
+        })
+        bar.addView(names)
+        bar.addView(pill("v2.0", goldTint, goldDeep))
+        return bar
+    }
+
+    private fun bottomNav(): LinearLayout {
+        val wrap = vCol().apply { setBackgroundColor(Color.WHITE) }
+        wrap.addView(View(this).apply {
+            setBackgroundColor(border); layoutParams = lp(-1, 1)
+        })
+        val bar = hRow().apply {
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            elevation = dp(8).toFloat()
+        }
+        val items = listOf(
+            Triple("home", "Home", "nav-home"),
+            Triple("grid", "Templates", "nav-templates"),
+            Triple("edit", "Editor", "nav-editor"),
+            Triple("layers", "Batch", "nav-batch"))
+        items.forEachIndexed { i, (icon, label, desc) ->
+            val item = vCol().apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(0, dp(5), 0, dp(3))
+                layoutParams = lp(0, -2, weight = 1f)
+                isClickable = true; isFocusable = true
+                contentDescription = desc
+                setOnClickListener { showScreen(i) }
+            }
+            val dot = View(this).apply {
+                background = oval(gold); layoutParams = lp(dp(5), dp(5), b = 3)
+            }
+            val iv = IconView(this, icon, faint, dp(23)).apply {
+                layoutParams = lp(dp(23), dp(23))
+            }
+            val lb = tv(label, 11.5f, faint, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(3), 0, 0)
+                layoutParams = LinearLayout.LayoutParams(-2, -2)
+                    .apply { gravity = Gravity.CENTER_HORIZONTAL }
+            }
+            item.addView(dot); item.addView(iv); item.addView(lb)
+            navItems.add(item); navIcons.add(iv); navLabels.add(lb); navDots.add(dot)
+            bar.addView(item)
+        }
+        wrap.addView(bar)
+        return wrap
+    }
+
+    private fun showScreen(i: Int) {
+        screen = i
+        screens.forEachIndexed { j, v -> v.visibility = if (j == i) View.VISIBLE else View.GONE }
+        navIcons.forEachIndexed { j, iv -> iv.setColor(if (j == i) navy else faint) }
+        navLabels.forEachIndexed { j, lb -> lb.setTextColor(if (j == i) navy else faint) }
+        navDots.forEachIndexed { j, d -> d.visibility = if (j == i) View.VISIBLE else View.INVISIBLE }
+        navItems.forEachIndexed { j, item ->
+            item.background = if (j == i) rounded(goldTint, 16) else null
+        }
+        if (i == 2) refreshPreview()
+        if (i == 3) refreshPreview()
+    }
+
+    private fun scrollScreen(col: LinearLayout): ScrollView {
+        val sv = ScrollView(this).apply {
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        sv.addView(col)
+        return sv
+    }
+
+    // ================= HOME =================
+    private fun buildHome(): View {
+        val col = vCol().apply { setPadding(0, dp(4), 0, dp(26)) }
+
+        // ---- hero ----
+        val hero = FrameLayout(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(navy2, navy, 0xFF071426.toInt())).apply { cornerRadius = dp(24).toFloat() }
+            layoutParams = lp(-1, -2, l = 16, t = 6, r = 16, b = 8)
+            elevation = dp(3).toFloat()
+            clipToOutline = true
+        }
+        hero.addView(HeroDecorView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
+        })
+        val heroCol = vCol().apply { setPadding(dp(22), dp(22), dp(22), dp(20)) }
+        heroCol.addView(eyebrow("Certificate studio", 0xFFE3C766.toInt()))
+        heroCol.addView(tv("Certificates that\nlook earned.", 30f, Color.WHITE, true, lineMul = 1.12f)
+            .apply { setPadding(0, dp(8), 0, 0) })
+        heroCol.addView(tv(
+            "Pick a template, type the names, download print-ready PNG or PDF. " +
+            "One certificate or a whole class from Excel — free, offline, no watermark.",
+            14f, 0xFFC7D2E4.toInt(), lineMul = 1.45f).apply { setPadding(0, dp(10), 0, 0) })
+
+        // live mini preview of the selected template inside the hero
+        val heroPreview = ImageView(this).apply {
+            setImageBitmap(thumb(templateIdx))
+            scaleType = ImageView.ScaleType.FIT_XY
+            background = rounded(Color.WHITE, 10, gold, 2)
+            clipRounded(this, 10)
+            val w = screenWidthDp() - 32 - 44
+            layoutParams = lp(-1, dp((w / 1.414f).toInt()), t = 18)
+            contentDescription = "hero-preview"
+            isClickable = true
+            setOnClickListener { showScreen(2) }
+        }
+        heroCol.addView(heroPreview)
+
+        val ctaRow = hRow().apply { setPadding(0, dp(18), 0, 0) }
+        ctaRow.addView(primaryBtn("Create", "edit", goldBtn = true) { showScreen(2) }
+            .apply { layoutParams = lp(0, dp(52), weight = 1f, r = 6) })
+        val batchCta = hRow(Gravity.CENTER).apply {
+            background = rounded(0x1AFFFFFF, 14, 0xFF3D587F.toInt())
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            isClickable = true; contentDescription = "Batch from Excel"
+            setOnClickListener { showScreen(3) }
+            layoutParams = lp(0, dp(52), weight = 1f, l = 6)
+        }
+        batchCta.addView(IconView(this, "layers", Color.WHITE, dp(18)).apply {
+            layoutParams = lp(dp(18), dp(18), r = 8)
+        })
+        batchCta.addView(tv("Batch Excel", 14.5f, Color.WHITE, true))
+        ctaRow.addView(batchCta)
+        heroCol.addView(ctaRow)
+
+        val trust = hRow().apply { setPadding(0, dp(16), 0, 0) }
+        listOf("No watermark", "Works offline", "PNG + PDF").forEachIndexed { i, s ->
+            if (i > 0) trust.addView(View(this).apply {
+                background = oval(gold); layoutParams = lp(dp(4), dp(4), l = 10, r = 10)
+            })
+            trust.addView(IconView(this, "check", gold, dp(14)).apply {
+                layoutParams = lp(dp(14), dp(14), r = 5)
+            })
+            trust.addView(tv(s, 12f, 0xFFD8E1F0.toInt(), true))
+        }
+        heroCol.addView(trust)
+        hero.addView(heroCol)
+        col.addView(hero)
+
+        // ---- quick actions ----
+        val qaHead = hRow().apply { setPadding(dp(16), dp(16), dp(16), dp(2)) }
+        qaHead.addView(tv("Quick actions", 17f, navy, true).apply { layoutParams = lp(0, -2, weight = 1f) })
+        col.addView(qaHead)
+        val qa1 = hRow().apply { setPadding(dp(16), dp(6), dp(16), 0) }
+        qa1.addView(quickAction("edit", "Single certificate", "Name it, style it, download",
+            goldTint, goldDeep) { showScreen(2) }.apply { layoutParams = lp(0, -2, weight = 1f, r = 6) })
+        qa1.addView(quickAction("layers", "Batch from Excel", "CSV / XLSX to ZIP or PDF",
+            0xFFE3ECFB.toInt(), navy2) { showScreen(3) }.apply { layoutParams = lp(0, -2, weight = 1f, l = 6) })
+        col.addView(qa1)
+        val qa2 = hRow().apply { setPadding(dp(16), dp(12), dp(16), 0) }
+        qa2.addView(quickAction("grid", "Browse templates", "${Templates.all.size} professional designs",
+            0xFFE4F3EC.toInt(), green) { showScreen(1) }.apply { layoutParams = lp(0, -2, weight = 1f, r = 6) })
+        // continue-editing card carries live state
+        val cont = quickAction("award", "Continue editing", "", 0xFFF3E8FB.toInt(), 0xFF6D28D9.toInt()) {
+            showScreen(2)
+        }
+        continueSub = (cont.getChildAt(1) as LinearLayout).getChildAt(1) as TextView
+        cont.layoutParams = lp(0, -2, weight = 1f, l = 6)
+        qa2.addView(cont)
+        col.addView(qa2)
+
+        // ---- stats strip ----
+        val stats = card(padH = 8, padV = 16).apply { layoutParams = lp(-1, -2, l = 16, t = 18, r = 16, b = 8) }
+        val statsRow = hRow()
+        listOf(
+            "${Templates.all.size}" to "Templates",
+            "1754 × 1240" to "Print-ready px",
+            "3" to "PNG · PDF · ZIP"
+        ).forEachIndexed { i, (big, small) ->
+            if (i > 0) statsRow.addView(View(this).apply {
+                setBackgroundColor(border); layoutParams = lp(1, dp(38))
+            })
+            val c = vCol().apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(4), 0, dp(4), 0)
+                layoutParams = lp(0, -2, weight = 1f)
+            }
+            c.addView(tv(big, 17f, navy, true).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(-2, -2)
+                    .apply { gravity = Gravity.CENTER_HORIZONTAL }
+            })
+            c.addView(tv(small, 11f, muted, true).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(3), 0, 0)
+                layoutParams = LinearLayout.LayoutParams(-2, -2)
+                    .apply { gravity = Gravity.CENTER_HORIZONTAL }
+            })
+            statsRow.addView(c)
+        }
+        stats.addView(statsRow)
+        col.addView(stats)
+
+        // ---- featured templates ----
+        val fHead = hRow().apply { setPadding(dp(16), dp(16), dp(16), dp(2)) }
+        val fTitles = vCol().apply { layoutParams = lp(0, -2, weight = 1f) }
+        fTitles.addView(tv("Featured templates", 17f, navy, true))
+        fTitles.addView(tv("Tap one to make it yours", 12.5f, muted).apply { setPadding(0, dp(3), 0, 0) })
+        fHead.addView(fTitles)
+        val seeAll = hRow().apply {
+            isClickable = true; contentDescription = "See all templates"
+            setPadding(dp(8), dp(6), dp(2), dp(6))
+            setOnClickListener { showScreen(1) }
+        }
+        seeAll.addView(tv("See all", 13.5f, goldDeep, true))
+        seeAll.addView(IconView(this, "chevron", goldDeep, dp(16)).apply {
+            layoutParams = lp(dp(16), dp(16), l = 2)
+        })
+        fHead.addView(seeAll)
+        col.addView(fHead)
+
+        featuredRow = hRow(Gravity.TOP).apply { setPadding(dp(16), dp(10), dp(8), dp(4)) }
+        val fScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        fScroll.addView(featuredRow)
+        col.addView(fScroll)
+        rebuildFeatured()
+
+        // ---- how it works ----
+        val how = card()
+        sectionHead(how, "How it works", "Three steps to done")
+        how.addView(spacer(6))
+        listOf(
+            Triple("grid", "Choose a template", "Classic, corporate, modern or colour — every design is original."),
+            Triple("edit", "Add names & branding", "Recipient, course, your logo and PNG signatures. Preview updates live."),
+            Triple("download", "Download or batch", "Single PNG/PDF, or hundreds at once from Excel as a ZIP or one PDF.")
+        ).forEachIndexed { i, (icon, title, sub) ->
+            val row = hRow(Gravity.TOP).apply { setPadding(0, dp(10), 0, dp(2)) }
+            val num = FrameLayout(this).apply {
+                background = oval(if (i == 1) gold else navy)
+                layoutParams = lp(dp(34), dp(34), r = 13)
+            }
+            num.addView(tv("${i + 1}", 15f, if (i == 1) navy else Color.WHITE, true).apply {
+                layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)
+            })
+            row.addView(num)
+            val texts = vCol().apply { layoutParams = lp(0, -2, weight = 1f) }
+            texts.addView(tv(title, 15f, navy, true))
+            texts.addView(tv(sub, 13f, muted, lineMul = 1.4f).apply { setPadding(0, dp(3), 0, 0) })
+            row.addView(texts)
+            row.addView(IconView(this, icon, faint, dp(20)).apply {
+                layoutParams = lp(dp(20), dp(20), l = 8, t = 6)
+            })
+            how.addView(row)
+            if (i < 2) how.addView(View(this).apply {
+                setBackgroundColor(border); layoutParams = lp(-1, 1, l = 47, t = 8)
+            })
+        }
+        col.addView(how)
+
+        col.addView(tv("CertificateMitra v2.0 · Original template designs · Your data never leaves this device",
+            11.5f, faint, lineMul = 1.4f).apply {
+            gravity = Gravity.CENTER; setPadding(dp(28), dp(14), dp(28), 0)
+        })
+        return scrollScreen(col)
+    }
+
+    private fun quickAction(icon: String, title: String, sub: String,
+                            tintBg: Int, tintFg: Int, click: () -> Unit): LinearLayout {
+        val c = vCol().apply {
+            background = rounded(cardBg, 18, border)
+            elevation = dp(1).toFloat()
+            minimumHeight = dp(136)
+            setPadding(dp(15), dp(15), dp(15), dp(15))
+            isClickable = true; isFocusable = true
+            contentDescription = title
+            setOnClickListener { click() }
+        }
+        c.addView(iconCircle(icon, tintBg, tintFg))
+        val texts = vCol()
+        texts.addView(tv(title, 14.5f, navy, true, lineMul = 1.2f).apply { setPadding(0, dp(11), 0, 0) })
+        texts.addView(tv(sub, 12f, muted, lineMul = 1.35f).apply { setPadding(0, dp(4), 0, 0) })
+        c.addView(texts)
+        return c
+    }
+
+    private fun rebuildFeatured() {
+        if (!::featuredRow.isInitialized) return
+        featuredRow.removeAllViews()
+        val featured = Templates.all.indices.take(6)
+        for (i in featured) {
+            val t = Templates.all[i]
+            val selected = i == templateIdx
+            val c = vCol().apply {
+                background = rounded(cardBg, 18, if (selected) gold else border, if (selected) 2 else 1)
+                elevation = dp(1).toFloat()
+                setPadding(dp(10), dp(10), dp(10), dp(12))
+                layoutParams = lp(dp(196), -2, r = 12)
+                isClickable = true; contentDescription = "featured-${t.name}"
+                setOnClickListener { selectTemplate(i); showScreen(2) }
+            }
+            val imgWrap = FrameLayout(this)
+            imgWrap.addView(ImageView(this).apply {
+                setImageBitmap(thumb(i)); scaleType = ImageView.ScaleType.FIT_XY
+                background = rounded(0xFFF1ECDD.toInt(), 10)
+                clipRounded(this, 10)
+                layoutParams = FrameLayout.LayoutParams(dp(176), dp(124))
+            })
+            if (selected) imgWrap.addView(pill("IN USE", navy, gold).apply {
+                layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END)
+                    .apply { setMargins(0, dp(7), dp(7), 0) }
+            })
+            c.addView(imgWrap)
+            val nameRow = hRow().apply { setPadding(dp(2), dp(10), dp(2), 0) }
+            nameRow.addView(tv(t.name, 14.5f, navy, true).apply { layoutParams = lp(0, -2, weight = 1f) })
+            nameRow.addView(pill(categoryOf(t), goldTint, goldDeep))
+            c.addView(nameRow)
+            featuredRow.addView(c)
+        }
+    }
+
+    private fun selectTemplate(i: Int) {
+        templateIdx = i
+        accent = null // v1 behaviour: switching template resets accent override
+        rebuildFeatured()
+        rebuildTemplateGrid()
+        rebuildAccentRow()
+        refreshPreview()
+        // hero preview follows selection
+        screens.getOrNull(0)?.findViewWithTag<View>("hero")?.let { }
+        findHeroPreview()?.setImageBitmap(thumb(i))
+    }
+
+    private fun findHeroPreview(): ImageView? {
+        fun walk(v: View): ImageView? {
+            if (v is ImageView && v.contentDescription == "hero-preview") return v
+            if (v is ViewGroup) for (k in 0 until v.childCount) walk(v.getChildAt(k))?.let { return it }
+            return null
+        }
+        return screens.getOrNull(0)?.let { walk(it) }
+    }
+
+    // ================= TEMPLATES =================
+    private fun buildTemplates(): View {
+        val root = vCol()
+        screenTitle(root, "Template gallery", "Choose your design",
+            "Original, print-ready layouts. Tap a design to apply it — tap again to open it in the Editor.")
+
+        // search
+        val searchWrap = hRow().apply {
+            background = rounded(cardBg, 16, border)
+            elevation = dp(1).toFloat()
+            setPadding(dp(14), 0, dp(14), 0)
+            layoutParams = lp(-1, dp(52), l = 16, t = 12, r = 16, b = 4)
+        }
+        searchWrap.addView(IconView(this, "search", faint, dp(20)).apply {
+            layoutParams = lp(dp(20), dp(20), r = 10)
+        })
+        val search = EditText(this).apply {
+            hint = "Search templates or categories"
+            textSize = 15f; setTextColor(ink); setHintTextColor(faint)
+            background = null; setPadding(0, 0, 0, 0)
+            inputType = InputType.TYPE_CLASS_TEXT
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            layoutParams = lp(0, -1, weight = 1f)
+            contentDescription = "template-search"
             addTextChangedListener(object : android.text.TextWatcher {
-                override fun afterTextChanged(s: android.text.Editable?) { refreshPreview() }
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    searchQuery = s?.toString()?.trim().orEmpty()
+                    rebuildTemplateGrid()
+                }
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             })
         }
-        fields[key] = et; parent.addView(et)
-    }
-    private fun btn(s: String, primary: Boolean = false, click: () -> Unit) = Button(this).apply {
-        text = s; textSize = 14f; isAllCaps = false; setTypeface(typeface, Typeface.BOLD)
-        setTextColor(if (primary) Color.WHITE else navy)
-        background = android.graphics.drawable.GradientDrawable().apply {
-            setColor(if (primary) navy else 0xFFF3EAD2.toInt()); cornerRadius = dp(12).toFloat()
-            if (!primary) setStroke(1, gold)
+        searchWrap.addView(search)
+        root.addView(searchWrap)
+
+        // category chips (derived from whatever templates exist)
+        categoryRow = hRow().apply { setPadding(dp(16), dp(10), dp(8), dp(2)) }
+        val chipScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
         }
-        setPadding(dp(14), dp(10), dp(14), dp(10))
-        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, dp(6), dp(8), dp(6)) }
-        setOnClickListener { click() }
-    }
-    private fun rowOf(vararg views: View) = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        views.forEach { addView(it) }
-    }
-    private fun chip(s: String, selected: Boolean, click: () -> Unit) = Button(this).apply {
-        text = s; textSize = 13f; isAllCaps = false
-        setTextColor(if (selected) Color.WHITE else navy)
-        background = android.graphics.drawable.GradientDrawable().apply { setColor(if (selected) navy else Color.WHITE); cornerRadius = dp(20).toFloat(); setStroke(1, gold) }
-        layoutParams = LinearLayout.LayoutParams(-2, dp(40)).apply { setMargins(0, dp(4), dp(8), dp(4)) }
-        setOnClickListener { click() }
+        chipScroll.addView(categoryRow)
+        root.addView(chipScroll)
+        rebuildCategoryChips()
+
+        templateCountLabel = tv("", 12f, muted, true, spacing = 0.08f)
+            .apply { setPadding(dp(16), dp(10), dp(16), dp(2)) }
+        root.addView(templateCountLabel)
+
+        val col = vCol().apply { setPadding(0, dp(4), 0, dp(24)) }
+        templateGrid = vCol()
+        col.addView(templateGrid)
+        val sv = scrollScreen(col)
+        root.addView(sv, lp(-1, 0, weight = 1f))
+        rebuildTemplateGrid()
+        return root
     }
 
-    private fun data(): CertData {
-        fun f(k: String) = fields[k]?.text?.toString()?.trim() ?: ""
-        return CertData(f("org"), f("title"), f("recipient"), f("course"), f("achievement"), f("body"), f("date"), f("certId"), f("sign1Name"), f("sign1Title"), f("sign2Name"), f("sign2Title"))
-    }
-    private fun badgeBitmap(): Bitmap? {
-        val name = badgeChoice ?: when (templateIdx) { 0, 5, 6 -> "gold"; 1 -> "navy"; 2 -> "emerald"; 3 -> "red"; 7 -> "purple"; else -> "gold" }
-        return try { BitmapFactory.decodeStream(assets.open("badge-$name.png")) } catch (e: Exception) { null }
-    }
-    private fun render(d: CertData = data(), w: Int = 1754, h: Int = 1240) =
-        CertRenderer.render(d, Templates.all[templateIdx], logo, sig1, sig2, fontStyle, accent, w, h, badgeBitmap())
-    private fun refreshPreview() { if (::preview.isInitialized) preview.setImageBitmap(render(w = 1052, h = 744)) }
+    private fun categories(): List<String> =
+        listOf("All") + Templates.all.map { categoryOf(it) }.distinct()
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        window.statusBarColor = navy; window.navigationBarColor = navy
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg) }
-        // header
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(navy); setPadding(dp(20), dp(22), dp(20), dp(18))
-        }
-        header.addView(tv("CertificateMitra  ·  v1.0", 24f, Color.WHITE, true))
-        header.addView(tv("Professional certificates — single or batch, in minutes.", 14f, 0xFFD8C98A.toInt()))
-        root.addView(header)
-        val scroll = ScrollView(this); val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(28)) }
-        scroll.addView(col); root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        // templates
-        val tc = card(); tc.addView(tv("1 · Choose a template", 17f, navy, true))
-        tc.addView(tv("8 original professional templates. Tap to apply — then edit every word, colour and font below.", 13f, muted))
-        val tScroll = HorizontalScrollView(this); val tRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, dp(4)) }
-        val sample = CertData()
-        Templates.all.forEachIndexed { i, t ->
-            val holder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(dp(168), -2).apply { setMargins(0, 0, dp(10), 0) } }
-            val iv = ImageView(this).apply {
-                setImageBitmap(CertRenderer.render(sample, t, null, null, null, 0, null, 526, 372))
-                layoutParams = LinearLayout.LayoutParams(dp(168), dp(119)); scaleType = ImageView.ScaleType.FIT_XY
-                background = android.graphics.drawable.GradientDrawable().apply { setStroke(if (i == templateIdx) dp(3) else 1, if (i == templateIdx) gold else 0xFFDDD6C2.toInt()); cornerRadius = dp(8).toFloat() }
+    private fun rebuildCategoryChips() {
+        if (!::categoryRow.isInitialized) return
+        categoryRow.removeAllViews()
+        for (cat in categories()) {
+            val selected = cat == categoryFilter
+            val count = if (cat == "All") Templates.all.size
+                        else Templates.all.count { categoryOf(it) == cat }
+            val chip = tv("$cat  ·  $count", 13f, if (selected) Color.WHITE else navy, true).apply {
+                background = rounded(if (selected) navy else cardBg, 24,
+                    if (selected) navy else border)
+                gravity = Gravity.CENTER
+                setPadding(dp(16), 0, dp(16), 0)
+                layoutParams = lp(-2, dp(40), r = 8)
+                isClickable = true; isFocusable = true
+                contentDescription = "category-$cat"
+                setOnClickListener {
+                    categoryFilter = cat
+                    rebuildCategoryChips(); rebuildTemplateGrid()
+                }
             }
-            holder.addView(iv); holder.addView(tv(t.name, 12f, navy, i == templateIdx))
-            templateViews.add(iv)
-            holder.setOnClickListener { templateIdx = i; accent = null
-                templateViews.forEachIndexed { j, v -> v.background = android.graphics.drawable.GradientDrawable().apply { setStroke(if (j == i) dp(3) else 1, if (j == i) gold else 0xFFDDD6C2.toInt()); cornerRadius = dp(8).toFloat() } }
-                refreshPreview() }
-            tRow.addView(holder)
+            categoryRow.addView(chip)
         }
-        tScroll.addView(tRow); tc.addView(tScroll)
-        // font + accent
-        tc.addView(tv("Font style", 12f, muted, true).apply { setPadding(0, dp(10), 0, 0) })
-        val fRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("Serif", "Sans", "Mono", "Script name").forEachIndexed { i, s -> fRow.addView(chip(s, i == fontStyle) { fontStyle = i; refreshPreview() }) }
-        tc.addView(HorizontalScrollView(this).apply { addView(fRow) })
-        tc.addView(tv("Accent colour", 12f, muted, true).apply { setPadding(0, dp(8), 0, 0) })
-        val aRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("Template" to null, "Gold" to 0xFFC9A227.toInt(), "Blue" to 0xFF2563EB.toInt(), "Green" to 0xFF059669.toInt(), "Red" to 0xFFDC2626.toInt(), "Violet" to 0xFF7C3AED.toInt(), "Black" to 0xFF111827.toInt())
-            .forEach { (s, c) -> aRow.addView(chip(s, accent == c) { accent = c; refreshPreview() }) }
-        tc.addView(HorizontalScrollView(this).apply { addView(aRow) })
-        tc.addView(tv("Badge / seal colour", 12f, muted, true).apply { setPadding(0, dp(8), 0, 0) })
-        val bRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("Auto" to null, "Gold" to "gold", "Purple" to "purple", "Navy" to "navy", "Red" to "red", "Emerald" to "emerald")
-            .forEach { (label, v) -> bRow.addView(chip(label, badgeChoice == v) { badgeChoice = v; refreshPreview() }) }
-        tc.addView(HorizontalScrollView(this).apply { addView(bRow) })
-        col.addView(tc)
-
-        // details
-        val dc = card(); dc.addView(tv("2 · Certificate details", 17f, navy, true))
-        val d0 = CertData()
-        field(dc, "org", "Organization name", d0.org); field(dc, "title", "Certificate title", d0.title)
-        field(dc, "recipient", "Recipient name", d0.recipient); field(dc, "course", "Course / program", d0.course)
-        field(dc, "achievement", "Achievement line", d0.achievement); field(dc, "body", "Body text", d0.body, true)
-        field(dc, "date", "Date of issue", d0.date); field(dc, "certId", "Certificate ID", d0.certId)
-        field(dc, "sign1Name", "Signatory 1 name", d0.sign1Name); field(dc, "sign1Title", "Signatory 1 title", d0.sign1Title)
-        field(dc, "sign2Name", "Signatory 2 name (optional)", ""); field(dc, "sign2Title", "Signatory 2 title (optional)", "")
-        col.addView(dc)
-
-        // uploads
-        val uc = card(); uc.addView(tv("3 · Logo & signatures", 17f, navy, true))
-        uc.addView(tv("Organization logo: any image. Signatures: PNG only (transparent PNG looks best).", 13f, muted))
-        status = tv("", 13f, 0xFF047857.toInt(), true)
-        uc.addView(rowOf(btn("Upload logo") { pick(101, "image/*") }, btn("Signature 1 PNG") { pick(102, "image/png") }))
-        uc.addView(rowOf(btn("Signature 2 PNG") { pick(103, "image/png") }, btn("Remove images") { logo = null; sig1 = null; sig2 = null; status.text = "Images removed"; refreshPreview() }))
-        uc.addView(status); col.addView(uc)
-
-        // preview + download
-        val pc = card(); pc.addView(tv("4 · Preview & download", 17f, navy, true))
-        preview = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, dp(248)); scaleType = ImageView.ScaleType.FIT_CENTER
-            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFEEE9DA.toInt()); cornerRadius = dp(10).toFloat() }
-        }
-        pc.addView(preview)
-        pc.addView(rowOf(
-            btn("Download PNG", true) { saveFile("${safe(data().recipient)}-certificate.png", "image/png") { pngBytes(render()) } },
-            btn("Download PDF", true) { saveFile("${safe(data().recipient)}-certificate.pdf", "application/pdf") { pdfBytes(listOf(render())) } }
-        ))
-        col.addView(pc)
-
-        // batch
-        val bc = card(); bc.addView(tv("5 · Batch from Excel / CSV", 17f, navy, true))
-        bc.addView(tv("Upload .xlsx or .csv. One row = one certificate. Columns (header row):\nname, course, achievement, date, certificate_id, signatory_name, signatory_title\n\n• name is required. Empty cells use the fields above.\n• Keep headers exactly as shown. Do not merge cells.\n• Download the demo file, fill it, then upload.", 13f, muted))
-        batchStatus = tv("No batch file loaded yet.", 13f, navy, true).apply { setPadding(0, dp(8), 0, dp(4)) }
-        bc.addView(rowOf(
-            btn("Demo Excel") { saveAsset("CertificateMitra-demo-batch.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") },
-            btn("Demo CSV") { saveAsset("CertificateMitra-demo-batch.csv", "text/csv") }
-        ))
-        bc.addView(btn("Upload Excel / CSV", true) { pick(104, "*/*") })
-        bc.addView(batchStatus)
-        bc.addView(rowOf(
-            btn("Batch ZIP (PNGs)", true) { batchZip() },
-            btn("Batch PDF", true) { batchPdf() }
-        ))
-        col.addView(bc)
-        col.addView(tv("CertificateMitra v1.0 · Templates are original designs · Your data stays on this device", 12f, muted).apply { gravity = Gravity.CENTER; setPadding(dp(16), dp(8), dp(16), 0) })
-        setContentView(root)
-        refreshPreview()
     }
 
-    private fun safe(s: String) = s.ifBlank { "certificate" }.replace(Regex("[^A-Za-z0-9_-]+"), "-").trim('-')
+    private fun rebuildTemplateGrid() {
+        if (!::templateGrid.isInitialized) return
+        templateGrid.removeAllViews()
+        val visible = Templates.all.indices.filter { i ->
+            val t = Templates.all[i]
+            (categoryFilter == "All" || categoryOf(t) == categoryFilter) &&
+                (searchQuery.isBlank() ||
+                    t.name.contains(searchQuery, true) ||
+                    categoryOf(t).contains(searchQuery, true))
+        }
+        if (::templateCountLabel.isInitialized)
+            templateCountLabel.text =
+                "SHOWING ${visible.size} OF ${Templates.all.size} DESIGNS".uppercase()
+        if (visible.isEmpty()) {
+            val empty = card(padV = 28)
+            empty.gravity = Gravity.CENTER_HORIZONTAL
+            empty.addView(iconCircle("search", goldTint, goldDeep, 52, 24))
+            empty.addView(tv("No templates match", 16f, navy, true).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(14), 0, 0)
+            })
+            empty.addView(tv("Try a different search or category.", 13f, muted).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0)
+            })
+            empty.addView(ghostBtn("Clear filters") {
+                searchQuery = ""; categoryFilter = "All"
+                rebuildCategoryChips(); rebuildTemplateGrid()
+            }.apply { layoutParams = lp(-2, -2, t = 16) })
+            templateGrid.addView(empty)
+            return
+        }
+        // strict 2-column grid, 16dp outer edges, 12dp gutter
+        val colW = (screenWidthDp() - 32 - 12) / 2
+        val imgH = (colW - 20) * 372 / 526
+        visible.chunked(2).forEach { pair ->
+            val row = hRow(Gravity.TOP).apply {
+                setPadding(dp(16), dp(6), dp(16), dp(6))
+            }
+            pair.forEachIndexed { pos, i ->
+                row.addView(templateCard(i, imgH).apply {
+                    layoutParams = lp(0, -2, weight = 1f,
+                        l = if (pos == 0) 0 else 6, r = if (pos == 0) 6 else 0)
+                })
+            }
+            if (pair.size == 1) row.addView(View(this).apply {
+                layoutParams = lp(0, 1, weight = 1f, l = 6)
+            })
+            templateGrid.addView(row)
+        }
+    }
+
+    private fun templateCard(i: Int, imgH: Int): LinearLayout {
+        val t = Templates.all[i]
+        val selected = i == templateIdx
+        val c = vCol().apply {
+            background = rounded(cardBg, 18, if (selected) gold else border, if (selected) 2 else 1)
+            elevation = dp(1).toFloat()
+            setPadding(dp(10), dp(10), dp(10), dp(12))
+            isClickable = true; isFocusable = true
+            contentDescription = "template-${t.name}"
+            setOnClickListener {
+                if (i == templateIdx) showScreen(2)
+                else { selectTemplate(i); toast("${t.name} applied — tap again to edit") }
+            }
+        }
+        val imgWrap = FrameLayout(this)
+        imgWrap.addView(ImageView(this).apply {
+            setImageBitmap(thumb(i)); scaleType = ImageView.ScaleType.FIT_XY
+            background = rounded(0xFFF1ECDD.toInt(), 10)
+            clipRounded(this, 10)
+            layoutParams = FrameLayout.LayoutParams(-1, dp(imgH))
+        })
+        if (selected) {
+            val badge = hRow(Gravity.CENTER).apply {
+                background = rounded(navy, 20)
+                setPadding(dp(8), dp(4), dp(10), dp(4))
+                layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END)
+                    .apply { setMargins(0, dp(7), dp(7), 0) }
+            }
+            badge.addView(IconView(this, "check", gold, dp(12)).apply {
+                layoutParams = lp(dp(12), dp(12), r = 4)
+            })
+            badge.addView(tv("IN USE", 10f, Color.WHITE, true, spacing = 0.08f))
+            imgWrap.addView(badge)
+        }
+        c.addView(imgWrap)
+        c.addView(tv(t.name, 14.5f, navy, true).apply {
+            setPadding(dp(2), dp(10), dp(2), 0); maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        val meta = hRow().apply { setPadding(dp(2), dp(7), dp(2), 0) }
+        meta.addView(pill(categoryOf(t), goldTint, goldDeep))
+        meta.addView(View(this).apply { layoutParams = lp(0, 1, weight = 1f) })
+        // accent dot pair = the template palette at a glance
+        meta.addView(View(this).apply {
+            background = oval(t.primary, border); layoutParams = lp(dp(14), dp(14), r = 4)
+        })
+        meta.addView(View(this).apply {
+            background = oval(t.accent, border); layoutParams = lp(dp(14), dp(14))
+        })
+        c.addView(meta)
+        c.addView(tv(if (selected) "Tap again to edit" else "Tap to apply",
+            11.5f, if (selected) goldDeep else faint, true).apply {
+            setPadding(dp(2), dp(8), dp(2), 0)
+        })
+        return c
+    }
+
+    // ================= EDITOR =================
+    private fun buildEditor(): View {
+        val root = vCol()
+
+        // header row: title + current template chip (tap -> gallery)
+        val head = hRow().apply { setPadding(dp(16), dp(16), dp(16), dp(4)) }
+        val titles = vCol().apply { layoutParams = lp(0, -2, weight = 1f) }
+        titles.addView(eyebrow("Certificate editor"))
+        titles.addView(tv("Design yours", 25f, navy, true).apply { setPadding(0, dp(4), 0, 0) })
+        head.addView(titles)
+        val chip = hRow(Gravity.CENTER).apply {
+            background = rounded(goldTint, 24, gold)
+            setPadding(dp(13), dp(9), dp(10), dp(9))
+            isClickable = true; contentDescription = "change-template"
+            setOnClickListener { showScreen(1) }
+        }
+        chip.addView(IconView(this, "grid", goldDeep, dp(15)).apply {
+            layoutParams = lp(dp(15), dp(15), r = 6)
+        })
+        editorTemplateChip = tv(Templates.all[templateIdx].name, 12.5f, navy, true)
+        chip.addView(editorTemplateChip)
+        chip.addView(IconView(this, "chevron", goldDeep, dp(14)).apply {
+            layoutParams = lp(dp(14), dp(14), l = 3)
+        })
+        head.addView(chip)
+        root.addView(head)
+
+        // ---- sticky preview (pinned, never scrolls away) ----
+        val mat = FrameLayout(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(navy2, navy)).apply { cornerRadius = dp(20).toFloat() }
+            layoutParams = lp(-1, -2, l = 16, t = 10, r = 16, b = 4)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            elevation = dp(2).toFloat()
+        }
+        val previewW = screenWidthDp() - 32 - 24
+        preview = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            background = rounded(Color.WHITE, 8)
+            clipRounded(this, 8)
+            layoutParams = FrameLayout.LayoutParams(-1, dp((previewW / 1.414f).toInt()))
+            contentDescription = "editor-preview"
+            isClickable = true
+            setOnClickListener { showFullPreview() }
+        }
+        mat.addView(preview)
+        val livePill = hRow(Gravity.CENTER).apply {
+            background = rounded(0xE60B1F3A.toInt(), 20)
+            setPadding(dp(9), dp(5), dp(11), dp(5))
+            layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START)
+                .apply { setMargins(dp(4), dp(4), 0, 0) }
+        }
+        livePill.addView(View(this).apply {
+            background = oval(0xFF34D399.toInt()); layoutParams = lp(dp(7), dp(7), r = 6)
+        })
+        livePill.addView(tv("LIVE PREVIEW", 10f, Color.WHITE, true, spacing = 0.1f))
+        mat.addView(livePill)
+        val expand = FrameLayout(this).apply {
+            background = oval(0xE60B1F3A.toInt())
+            layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.BOTTOM or Gravity.END)
+                .apply { setMargins(0, 0, dp(3), dp(3)) }
+            isClickable = true; contentDescription = "expand-preview"
+            setOnClickListener { showFullPreview() }
+        }
+        expand.addView(IconView(this, "expand", Color.WHITE, dp(17)).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
+        })
+        mat.addView(expand)
+        root.addView(mat)
+
+        // ---- scrollable grouped form ----
+        val col = vCol().apply { setPadding(0, dp(6), 0, dp(20)) }
+        val d0 = CertData()
+
+        val recipient = card()
+        sectionHead(recipient, "Step 1", "Recipient & course")
+        field(recipient, "recipient", "Recipient name", d0.recipient, "e.g. Aarav Sharma")
+        field(recipient, "course", "Course / program", d0.course, "e.g. Advanced Python")
+        field(recipient, "achievement", "Achievement line", d0.achievement,
+            "e.g. Completed with Distinction")
+        col.addView(recipient)
+
+        val wording = card()
+        sectionHead(wording, "Step 2", "Certificate wording")
+        field(wording, "org", "Organization name", d0.org, "Your institute or company")
+        field(wording, "title", "Certificate title", d0.title, "Certificate of Achievement")
+        field(wording, "body", "Body text", d0.body, "Presented in recognition of…", multi = true)
+        col.addView(wording)
+
+        val issue = card()
+        sectionHead(issue, "Step 3", "Issue details")
+        val issueRow = hRow(Gravity.TOP)
+        val dateCol = vCol().apply { layoutParams = lp(0, -2, weight = 1f, r = 6) }
+        field(dateCol, "date", "Date of issue", d0.date, "16 December 2026")
+        val idCol = vCol().apply { layoutParams = lp(0, -2, weight = 1f, l = 6) }
+        field(idCol, "certId", "Certificate ID", d0.certId, "CM-2026-001")
+        issueRow.addView(dateCol); issueRow.addView(idCol)
+        issue.addView(issueRow)
+        col.addView(issue)
+
+        val sign = card()
+        sectionHead(sign, "Step 4", "Signatories",
+            "Second signatory is optional — leave it blank to show the date there instead.")
+        val s1Row = hRow(Gravity.TOP)
+        val s1n = vCol().apply { layoutParams = lp(0, -2, weight = 1f, r = 6) }
+        field(s1n, "sign1Name", "Signatory 1 name", d0.sign1Name, "Director Name")
+        val s1t = vCol().apply { layoutParams = lp(0, -2, weight = 1f, l = 6) }
+        field(s1t, "sign1Title", "Signatory 1 title", d0.sign1Title, "Director")
+        s1Row.addView(s1n); s1Row.addView(s1t)
+        sign.addView(s1Row)
+        val s2Row = hRow(Gravity.TOP)
+        val s2n = vCol().apply { layoutParams = lp(0, -2, weight = 1f, r = 6) }
+        field(s2n, "sign2Name", "Signatory 2 name (optional)", "", "Optional")
+        val s2t = vCol().apply { layoutParams = lp(0, -2, weight = 1f, l = 6) }
+        field(s2t, "sign2Title", "Signatory 2 title (optional)", "", "Optional")
+        s2Row.addView(s2n); s2Row.addView(s2t)
+        sign.addView(s2Row)
+        col.addView(sign)
+
+        // ---- design selectors as swatches ----
+        val design = card()
+        sectionHead(design, "Step 5", "Design",
+            "Font, accent colour and seal — applied instantly to the preview.")
+        design.addView(eyebrow("Font style", muted).apply { setPadding(0, dp(16), 0, dp(8)) })
+        fontRow = hRow(Gravity.TOP)
+        design.addView(fontRow)
+        rebuildFontRow()
+        design.addView(eyebrow("Accent colour", muted).apply { setPadding(0, dp(18), 0, dp(8)) })
+        accentRow = hRow(Gravity.TOP)
+        val accentScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        accentScroll.addView(accentRow)
+        design.addView(accentScroll)
+        rebuildAccentRow()
+        design.addView(eyebrow("Badge / seal", muted).apply { setPadding(0, dp(18), 0, dp(8)) })
+        badgeRow = hRow(Gravity.TOP)
+        val badgeScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        badgeScroll.addView(badgeRow)
+        design.addView(badgeScroll)
+        rebuildBadgeRow()
+        col.addView(design)
+
+        // ---- logo & signatures ----
+        val uploads = card()
+        sectionHead(uploads, "Step 6", "Logo & signatures",
+            "Logo: any image. Signatures: PNG only — a transparent PNG looks best on the certificate.")
+        uploadCol = vCol().apply { setPadding(0, dp(6), 0, 0) }
+        uploads.addView(uploadCol)
+        uploadStatus = tv("", 12.5f, green, true).apply { setPadding(0, dp(10), 0, 0) }
+        uploads.addView(uploadStatus)
+        col.addView(uploads)
+        rebuildUploads()
+
+        val sv = scrollScreen(col)
+        root.addView(sv, lp(-1, 0, weight = 1f))
+
+        // ---- pinned download bar (thumb zone) ----
+        val barWrap = vCol().apply { setBackgroundColor(bg) }
+        barWrap.addView(View(this).apply {
+            setBackgroundColor(border); layoutParams = lp(-1, 1)
+        })
+        val bar = hRow().apply { setPadding(dp(16), dp(10), dp(16), dp(12)) }
+        bar.addView(ghostBtn("PNG", "download") {
+            saveFile("${safe(data().recipient)}-certificate.png", "image/png") { pngBytes(render()) }
+        }.apply { layoutParams = lp(0, dp(52), weight = 1f, r = 6) })
+        bar.addView(primaryBtn("Download PDF", "download", goldBtn = true) {
+            saveFile("${safe(data().recipient)}-certificate.pdf", "application/pdf") {
+                pdfBytes(listOf(render()))
+            }
+        }.apply { layoutParams = lp(0, dp(52), weight = 1.4f, l = 6) })
+        barWrap.addView(bar)
+        root.addView(barWrap)
+        return root
+    }
+
+    private fun showFullPreview() {
+        val iv = ImageView(this).apply {
+            setImageBitmap(render(w = 1403, h = 992))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = true
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("${Templates.all[templateIdx].name} — full preview")
+            .setView(iv)
+            .setPositiveButton("Download PDF") { _, _ ->
+                saveFile("${safe(data().recipient)}-certificate.pdf", "application/pdf") {
+                    pdfBytes(listOf(render()))
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun field(parent: LinearLayout, key: String, label: String,
+                      value: String, hint: String, multi: Boolean = false) {
+        parent.addView(eyebrow(label, muted).apply { setPadding(0, dp(14), 0, dp(7)) })
+        val et = EditText(this).apply {
+            setText(value); this.hint = hint
+            textSize = 15f; setTextColor(ink); setHintTextColor(faint)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            minHeight = dp(52)
+            background = rounded(fieldBg, 12, border)
+            if (multi) { minLines = 3; gravity = Gravity.TOP }
+            inputType = InputType.TYPE_CLASS_TEXT or
+                if (multi) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0
+            contentDescription = "field-$key"
+            setOnFocusChangeListener { _, hasFocus ->
+                background = rounded(fieldBg, 12, if (hasFocus) gold else border,
+                    if (hasFocus) 2 else 1)
+            }
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(s: android.text.Editable?) { refreshPreviewDebounced() }
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            })
+        }
+        fields[key] = et
+        parent.addView(et)
+    }
+
+    // ---- swatch selectors ----
+    private fun rebuildFontRow() {
+        if (!::fontRow.isInitialized) return
+        fontRow.removeAllViews()
+        val options = listOf(
+            Triple("Serif", Typeface.SERIF, "Classic"),
+            Triple("Sans", Typeface.SANS_SERIF, "Clean"),
+            Triple("Mono", Typeface.MONOSPACE, "Technical"),
+            Triple("Script", Typeface.create("cursive", Typeface.BOLD), "Name only"))
+        options.forEachIndexed { i, (label, face, sub) ->
+            val selected = i == fontStyle
+            val c = vCol().apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = rounded(if (selected) goldTint else fieldBg, 14,
+                    if (selected) gold else border, if (selected) 2 else 1)
+                setPadding(dp(4), dp(10), dp(4), dp(10))
+                layoutParams = lp(0, -2, weight = 1f, l = if (i == 0) 0 else 4,
+                    r = if (i == options.lastIndex) 0 else 4)
+                isClickable = true; isFocusable = true
+                contentDescription = "font-$label"
+                setOnClickListener { fontStyle = i; rebuildFontRow(); refreshPreview() }
+            }
+            c.addView(tv("Ag", 21f, navy, true).apply {
+                typeface = face; gravity = Gravity.CENTER
+            })
+            c.addView(tv(label, 12f, navy, true).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0)
+            })
+            c.addView(tv(sub, 10f, muted).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0); maxLines = 1
+            })
+            fontRow.addView(c)
+        }
+    }
+
+    private fun swatch(label: String, color: Int, selected: Boolean,
+                       checkColor: Int = Color.WHITE, click: () -> Unit): LinearLayout {
+        val c = vCol().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = lp(dp(58), -2, r = 4)
+            isClickable = true; isFocusable = true
+            contentDescription = "swatch-$label"
+            setOnClickListener { click() }
+        }
+        val ring = FrameLayout(this).apply {
+            background = oval(Color.TRANSPARENT, if (selected) gold else border,
+                if (selected) 2 else 1)
+            layoutParams = lp(dp(48), dp(48))
+        }
+        val dot = FrameLayout(this).apply {
+            background = oval(color)
+            layoutParams = FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER)
+        }
+        if (selected) dot.addView(tv("✓", 17f, checkColor, true).apply {
+            layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)
+        })
+        ring.addView(dot)
+        c.addView(ring)
+        c.addView(tv(label, 11f, if (selected) navy else muted, selected).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0); maxLines = 1
+        })
+        return c
+    }
+
+    private fun rebuildAccentRow() {
+        if (!::accentRow.isInitialized) return
+        accentRow.removeAllViews()
+        val templateAccent = Templates.all[templateIdx].accent
+        val options: List<Pair<String, Int?>> = listOf(
+            "Template" to null, "Gold" to 0xFFC9A227.toInt(), "Blue" to 0xFF2563EB.toInt(),
+            "Green" to 0xFF059669.toInt(), "Red" to 0xFFDC2626.toInt(),
+            "Violet" to 0xFF7C3AED.toInt(), "Black" to 0xFF111827.toInt())
+        for ((label, c) in options) {
+            accentRow.addView(swatch(label, c ?: templateAccent, accent == c) {
+                accent = c; rebuildAccentRow(); refreshPreview()
+            })
+        }
+    }
+
+    private fun rebuildBadgeRow() {
+        if (!::badgeRow.isInitialized) return
+        badgeRow.removeAllViews()
+        val options: List<Pair<String, String?>> = listOf(
+            "Auto" to null, "Gold" to "gold", "Purple" to "purple",
+            "Navy" to "navy", "Red" to "red", "Emerald" to "emerald")
+        val fallbackColors = mapOf(
+            "gold" to 0xFFC9A227.toInt(), "purple" to 0xFF7C3AED.toInt(),
+            "navy" to 0xFF1D4ED8.toInt(), "red" to 0xFFDC2626.toInt(),
+            "emerald" to 0xFF059669.toInt())
+        for ((label, v) in options) {
+            val selected = badgeChoice == v
+            val c = vCol().apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = lp(dp(62), -2, r = 4)
+                isClickable = true; isFocusable = true
+                contentDescription = "badge-$label"
+                setOnClickListener { badgeChoice = v; rebuildBadgeRow(); refreshPreview() }
+            }
+            val ring = FrameLayout(this).apply {
+                background = rounded(if (selected) goldTint else fieldBg, 16,
+                    if (selected) gold else border, if (selected) 2 else 1)
+                layoutParams = lp(dp(56), dp(56))
+            }
+            val shownName = v ?: autoBadgeName(templateIdx)
+            val bmp = badgeBitmapFor(shownName)
+            if (bmp != null) {
+                ring.addView(ImageView(this).apply {
+                    setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_CENTER
+                    layoutParams = FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER)
+                })
+            } else {
+                ring.addView(tv("★", 24f, fallbackColors[shownName] ?: gold, true).apply {
+                    layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)
+                })
+            }
+            if (v == null) ring.addView(tv("AUTO", 8f, Color.WHITE, true, spacing = 0.08f).apply {
+                background = rounded(navy, 8)
+                setPadding(dp(5), dp(2), dp(5), dp(2))
+                layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+                    .apply { setMargins(0, 0, 0, dp(3)) }
+            })
+            c.addView(ring)
+            c.addView(tv(label, 11f, if (selected) navy else muted, selected).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0); maxLines = 1
+            })
+            badgeRow.addView(c)
+        }
+    }
+
+    // ---- upload cards with previews ----
+    private fun rebuildUploads() {
+        if (!::uploadCol.isInitialized) return
+        uploadCol.removeAllViews()
+        uploadCol.addView(uploadCard("image", "Organization logo", "Any image · shown at the top",
+            logo, logoName, 101, "image/*") { logo = null; logoName = "" })
+        uploadCol.addView(View(this).apply {
+            setBackgroundColor(border); layoutParams = lp(-1, 1, l = 70)
+        })
+        uploadCol.addView(uploadCard("signature", "Signature 1", "PNG only · transparent is best",
+            sig1, sig1Name, 102, "image/png") { sig1 = null; sig1Name = "" })
+        uploadCol.addView(View(this).apply {
+            setBackgroundColor(border); layoutParams = lp(-1, 1, l = 70)
+        })
+        uploadCol.addView(uploadCard("signature", "Signature 2", "PNG only · optional second signatory",
+            sig2, sig2Name, 103, "image/png") { sig2 = null; sig2Name = "" })
+        if (logo != null || sig1 != null || sig2 != null) {
+            val clear = tv("Remove all images", 13f, red, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(14), 0, dp(2))
+                isClickable = true; contentDescription = "remove-all-images"
+                setOnClickListener {
+                    logo = null; sig1 = null; sig2 = null
+                    logoName = ""; sig1Name = ""; sig2Name = ""
+                    uploadStatus.text = "Images removed"
+                    rebuildUploads(); refreshPreview()
+                }
+            }
+            uploadCol.addView(clear)
+        }
+    }
+
+    private fun uploadCard(icon: String, title: String, hint: String, bmp: Bitmap?,
+                           fileName: String, code: Int, mime: String,
+                           onRemove: () -> Unit): LinearLayout {
+        val row = hRow().apply {
+            setPadding(0, dp(12), 0, dp(12))
+            layoutParams = lp(-1, -2)
+        }
+        // thumbnail / placeholder
+        val thumbBox = FrameLayout(this).apply {
+            background = rounded(Color.WHITE, 12, border)
+            layoutParams = lp(dp(58), dp(58), r = 12)
+        }
+        if (bmp != null) {
+            thumbBox.addView(ImageView(this).apply {
+                setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                layoutParams = FrameLayout.LayoutParams(-1, -1)
+            })
+        } else {
+            thumbBox.addView(IconView(this, icon, faint, dp(26)).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER)
+            })
+        }
+        row.addView(thumbBox)
+        val texts = vCol().apply { layoutParams = lp(0, -2, weight = 1f) }
+        texts.addView(tv(title, 14.5f, navy, true))
+        texts.addView(tv(if (bmp != null && fileName.isNotBlank()) fileName else hint,
+            12f, if (bmp != null) green else muted).apply {
+            setPadding(0, dp(3), 0, 0); maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        })
+        if (bmp != null) texts.addView(tv("Tap Replace to change it", 11f, faint)
+            .apply { setPadding(0, dp(2), 0, 0) })
+        row.addView(texts)
+        val actions = vCol().apply { gravity = Gravity.END }
+        actions.addView(tv(if (bmp != null) "Replace" else "Upload", 13f, Color.WHITE, true).apply {
+            background = rounded(navy, 12)
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            minHeight = dp(48); minWidth = dp(96)
+            isClickable = true; contentDescription = "upload-$title"
+            setOnClickListener { pick(code, mime) }
+        })
+        if (bmp != null) actions.addView(tv("Remove", 12f, red, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(8), dp(10), dp(2))
+            isClickable = true; contentDescription = "remove-$title"
+            setOnClickListener {
+                onRemove(); uploadStatus.text = "$title removed"
+                rebuildUploads(); refreshPreview()
+            }
+        })
+        row.addView(actions)
+        return row
+    }
+
+    // ================= BATCH =================
+    private fun buildBatch(): View {
+        val col = vCol().apply { setPadding(0, dp(4), 0, dp(26)) }
+        screenTitle(col, "Batch certificates", "Whole class, one file",
+            "Upload an Excel or CSV list and generate every certificate at once — " +
+            "using your current template, wording, logo and signatures.")
+
+        // current design strip
+        val designStrip = card(padH = 16, padV = 12)
+        val dsRow = hRow()
+        batchDesignThumb = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            background = rounded(0xFFF1ECDD.toInt(), 8, border)
+            clipRounded(this, 8)
+            layoutParams = lp(dp(84), dp(59), r = 13)
+        }
+        dsRow.addView(batchDesignThumb)
+        val dsTexts = vCol().apply { layoutParams = lp(0, -2, weight = 1f) }
+        dsTexts.addView(eyebrow("Batch will use", muted))
+        batchDesignLabel = tv("", 15f, navy, true).apply { setPadding(0, dp(4), 0, 0) }
+        dsTexts.addView(batchDesignLabel)
+        dsTexts.addView(tv("Font, accent, badge, logo & signatures from the Editor",
+            12f, muted, lineMul = 1.35f).apply { setPadding(0, dp(3), 0, 0) })
+        dsRow.addView(dsTexts)
+        dsRow.addView(tv("Change", 13f, goldDeep, true).apply {
+            background = rounded(goldTint, 12)
+            setPadding(dp(13), dp(10), dp(13), dp(10))
+            isClickable = true; contentDescription = "batch-change-template"
+            setOnClickListener { showScreen(1) }
+        })
+        designStrip.addView(dsRow)
+        col.addView(designStrip)
+
+        // format card
+        val format = card()
+        sectionHead(format, "File format", "Columns your file needs",
+            "First row is the header. Keep the names exactly as shown and do not merge cells.")
+        val chips = vCol().apply { setPadding(0, dp(14), 0, 0) }
+        val columns = listOf(
+            "name" to true, "course" to false, "achievement" to false,
+            "date" to false, "certificate_id" to false,
+            "signatory_name" to false, "signatory_title" to false)
+        columns.chunked(3).forEach { group ->
+            val r = hRow().apply { setPadding(0, 0, 0, dp(8)) }
+            group.forEach { (name, required) ->
+                val chip = hRow(Gravity.CENTER).apply {
+                    background = rounded(if (required) navy else fieldBg, 10,
+                        if (required) navy else border)
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    layoutParams = lp(-2, -2, r = 8)
+                }
+                chip.addView(tv(name, 12f, if (required) Color.WHITE else navy, true).apply {
+                    typeface = Typeface.MONOSPACE
+                })
+                if (required) chip.addView(tv("REQUIRED", 8.5f, gold, true, spacing = 0.08f)
+                    .apply { setPadding(dp(7), 0, 0, 0) })
+                r.addView(chip)
+            }
+            chips.addView(r)
+        }
+        format.addView(chips)
+        listOf(
+            "One row = one certificate. Only name is required.",
+            "Empty cells fall back to the values in the Editor.",
+            "Works with .xlsx and .csv files."
+        ).forEach { rule ->
+            val r = hRow(Gravity.TOP).apply { setPadding(0, dp(7), 0, 0) }
+            r.addView(IconView(this, "check", green, dp(16)).apply {
+                layoutParams = lp(dp(16), dp(16), r = 9, t = 1)
+            })
+            r.addView(tv(rule, 13.5f, ink, lineMul = 1.4f).apply {
+                layoutParams = lp(0, -2, weight = 1f)
+            })
+            format.addView(r)
+        }
+        format.addView(divider())
+        format.addView(eyebrow("Start from the demo file", muted).apply { setPadding(0, 0, 0, dp(10)) })
+        val demoRow = hRow()
+        demoRow.addView(demoCard("table", "Demo Excel", ".xlsx · 3 sample rows") {
+            saveAsset("CertificateMitra-demo-batch.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        }.apply { layoutParams = lp(0, -2, weight = 1f, r = 12) })
+        demoRow.addView(View(this).apply {
+            setBackgroundColor(border); layoutParams = lp(1, dp(92))
+        })
+        demoRow.addView(demoCard("file", "Demo CSV", ".csv · 3 sample rows") {
+            saveAsset("CertificateMitra-demo-batch.csv", "text/csv")
+        }.apply { layoutParams = lp(0, -2, weight = 1f, l = 12) })
+        format.addView(demoRow)
+        col.addView(format)
+
+        // upload dropzone
+        val drop = vCol().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = rounded(goldTint, 20, gold, 2)
+            setPadding(dp(20), dp(24), dp(20), dp(24))
+            layoutParams = lp(-1, -2, l = 16, t = 8, r = 16, b = 8)
+            isClickable = true; isFocusable = true
+            contentDescription = "batch-upload"
+            setOnClickListener { pick(104, "*/*") }
+        }
+        drop.addView(iconCircle("upload", navy, gold, 56, 26))
+        drop.addView(tv("Upload Excel / CSV", 17f, navy, true).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(14), 0, 0)
+        })
+        drop.addView(tv("Tap to choose your filled demo file\n.xlsx or .csv from this device",
+            13f, muted, lineMul = 1.45f).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0)
+        })
+        col.addView(drop)
+
+        // loaded summary + rows preview
+        batchSummary = vCol()
+        col.addView(batchSummary)
+        batchListCol = vCol()
+        col.addView(batchListCol)
+
+        // actions
+        val actionsCard = card()
+        sectionHead(actionsCard, "Generate", "Download the batch",
+            "ZIP gives one PNG per person. PDF gives a single print-ready file with every certificate.")
+        batchActions = vCol().apply { setPadding(0, dp(16), 0, 0) }
+        actionsCard.addView(batchActions)
+        col.addView(actionsCard)
+
+        col.addView(tv("CertificateMitra v2.0 · Batch files are processed on this device only",
+            11.5f, faint).apply {
+            gravity = Gravity.CENTER; setPadding(dp(24), dp(14), dp(24), 0)
+        })
+
+        rebuildBatch()
+        return scrollScreen(col)
+    }
+
+    private fun demoCard(icon: String, title: String, sub: String, click: () -> Unit): LinearLayout {
+        val c = vCol().apply {
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+            isClickable = true; isFocusable = true
+            contentDescription = title
+            setOnClickListener { click() }
+        }
+        val top = hRow()
+        top.addView(iconCircle(icon, goldTint, goldDeep, 40, 20))
+        top.addView(View(this).apply { layoutParams = lp(0, 1, weight = 1f) })
+        top.addView(IconView(this, "download", faint, dp(18)).apply {
+            layoutParams = lp(dp(18), dp(18))
+        })
+        c.addView(top)
+        c.addView(tv(title, 14.5f, navy, true).apply { setPadding(0, dp(11), 0, 0) })
+        c.addView(tv(sub, 11.5f, muted).apply { setPadding(0, dp(3), 0, 0) })
+        return c
+    }
+
+    private fun rebuildBatch() {
+        if (!::batchSummary.isInitialized) return
+        batchSummary.removeAllViews()
+        batchListCol.removeAllViews()
+        batchActions.removeAllViews()
+
+        val loaded = batchRows.isNotEmpty()
+        if (loaded) {
+            val summary = card(padH = 16, padV = 14)
+            val row = hRow()
+            row.addView(iconCircle("check", 0xFFE4F3EC.toInt(), green, 46, 22))
+            val texts = vCol().apply {
+                layoutParams = lp(0, -2, weight = 1f, l = 13)
+            }
+            texts.addView(tv("${batchRows.size} certificates ready", 16f, navy, true))
+            texts.addView(tv(batchFileName, 12.5f, muted).apply {
+                setPadding(0, dp(3), 0, 0); maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+            })
+            row.addView(texts)
+            row.addView(tv("Clear", 13f, red, true).apply {
+                background = rounded(0xFFFDECEA.toInt(), 12)
+                setPadding(dp(13), dp(10), dp(13), dp(10))
+                isClickable = true; contentDescription = "batch-clear"
+                setOnClickListener {
+                    batchRows = emptyList(); batchFileName = ""
+                    rebuildBatch(); toast("Batch cleared")
+                }
+            })
+            summary.addView(row)
+            batchSummary.addView(summary)
+
+            // rows preview list
+            val listCard = card(padH = 16, padV = 14)
+            val head = hRow()
+            head.addView(tv("Loaded rows", 15f, navy, true).apply {
+                layoutParams = lp(0, -2, weight = 1f)
+            })
+            head.addView(pill("${batchRows.size} rows", goldTint, goldDeep))
+            listCard.addView(head)
+            val maxShow = 20
+            batchRows.take(maxShow).forEachIndexed { i, r ->
+                val name = r["name"].orEmpty()
+                val rowItem = hRow().apply { setPadding(0, dp(11), 0, dp(11)) }
+                val avatar = FrameLayout(this).apply {
+                    background = oval(if (i % 2 == 0) navy else gold)
+                    layoutParams = lp(dp(40), dp(40), r = 12)
+                }
+                val initials = name.split(" ").filter { it.isNotBlank() }
+                    .take(2).joinToString("") { it.first().uppercase() }
+                    .ifBlank { "?" }
+                avatar.addView(tv(initials, 13f,
+                    if (i % 2 == 0) Color.WHITE else navy, true).apply {
+                    layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)
+                })
+                rowItem.addView(avatar)
+                val texts2 = vCol().apply { layoutParams = lp(0, -2, weight = 1f) }
+                texts2.addView(tv(name, 14.5f, ink, true).apply {
+                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                val sub = r["course"]?.takeIf { it.isNotBlank() }
+                    ?: r["date"]?.takeIf { it.isNotBlank() }
+                    ?: "Uses Editor values"
+                texts2.addView(tv(sub, 12f, muted).apply {
+                    setPadding(0, dp(2), 0, 0); maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                rowItem.addView(texts2)
+                r["certificate_id"]?.takeIf { it.isNotBlank() }?.let { id ->
+                    rowItem.addView(tv(id, 11f, faint, true).apply {
+                        typeface = Typeface.MONOSPACE
+                    })
+                }
+                listCard.addView(rowItem)
+                if (i < minOf(batchRows.size, maxShow) - 1)
+                    listCard.addView(View(this).apply {
+                        setBackgroundColor(border); layoutParams = lp(-1, 1, l = 52)
+                    })
+            }
+            if (batchRows.size > maxShow)
+                listCard.addView(tv("+ ${batchRows.size - maxShow} more rows in the file",
+                    12.5f, muted, true).apply {
+                    gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(2))
+                })
+            batchListCol.addView(listCard)
+        } else {
+            val empty = card(padH = 16, padV = 14)
+            val row = hRow()
+            row.addView(iconCircle("layers", fieldBg, faint, 46, 22))
+            val texts = vCol().apply { layoutParams = lp(0, -2, weight = 1f, l = 13) }
+            texts.addView(tv("No batch file loaded yet", 15f, navy, true))
+            texts.addView(tv("Download a demo above, fill it in, then upload it.",
+                12.5f, muted, lineMul = 1.35f).apply { setPadding(0, dp(3), 0, 0) })
+            row.addView(texts)
+            empty.addView(row)
+            batchSummary.addView(empty)
+        }
+
+        val zipBtn = primaryBtn(
+            if (loaded) "Batch ZIP · ${batchRows.size} PNGs" else "Batch ZIP (PNGs)",
+            "archive", goldBtn = true) { batchZip() }
+        zipBtn.alpha = if (loaded) 1f else 0.45f
+        zipBtn.layoutParams = lp(-1, dp(54))
+        batchActions.addView(zipBtn)
+        val pdfBtn = primaryBtn(
+            if (loaded) "Batch PDF · ${batchRows.size} pages" else "Batch PDF",
+            "file") { batchPdf() }
+        pdfBtn.alpha = if (loaded) 1f else 0.45f
+        pdfBtn.layoutParams = lp(-1, dp(54), t = 10)
+        batchActions.addView(pdfBtn)
+        if (!loaded) batchActions.addView(tv("Upload a file above to enable these.",
+            12f, faint, true).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0)
+        })
+    }
+
+    // ================= file flows (v1, preserved) =================
+    private fun safe(s: String) =
+        s.ifBlank { "certificate" }.replace(Regex("[^A-Za-z0-9_-]+"), "-").trim('-')
+
     private fun pick(code: Int, type: String) {
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE); this.type = type
             if (code == 104) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "text/csv", "text/comma-separated-values", "*/*"))
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "text/csv", "text/comma-separated-values", "*/*"))
         }, code)
     }
+
     private fun fileName(uri: Uri): String {
         contentResolver.query(uri, null, null, null, null)?.use { c ->
-            val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME); if (i >= 0 && c.moveToFirst()) return c.getString(i) ?: "file"
-        }; return "file"
+            val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (i >= 0 && c.moveToFirst()) return c.getString(i) ?: "file"
+        }
+        return "file"
     }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
@@ -211,48 +1622,77 @@ class MainActivity : Activity() {
                 101, 102, 103 -> {
                     val bytes = contentResolver.openInputStream(uri)!!.readBytes()
                     if (requestCode != 101) {
-                        val isPng = bytes.size > 8 && bytes[0] == 0x89.toByte() && bytes[1] == 'P'.code.toByte() && bytes[2] == 'N'.code.toByte() && bytes[3] == 'G'.code.toByte()
+                        val isPng = bytes.size > 8 && bytes[0] == 0x89.toByte() &&
+                            bytes[1] == 'P'.code.toByte() && bytes[2] == 'N'.code.toByte() &&
+                            bytes[3] == 'G'.code.toByte()
                         if (!isPng) { toast("Signature must be a PNG file only"); return }
                     }
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: run { toast("Could not read image"); return }
-                    when (requestCode) { 101 -> logo = bmp; 102 -> sig1 = bmp; else -> sig2 = bmp }
-                    status.text = "Loaded: ${fileName(uri)}"; refreshPreview()
+                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        ?: run { toast("Could not read image"); return }
+                    val name = fileName(uri)
+                    when (requestCode) {
+                        101 -> { logo = bmp; logoName = name }
+                        102 -> { sig1 = bmp; sig1Name = name }
+                        else -> { sig2 = bmp; sig2Name = name }
+                    }
+                    uploadStatus.text = "Loaded: $name"
+                    rebuildUploads(); refreshPreview()
                 }
                 104 -> {
                     val name = fileName(uri)
-                    batchRows = contentResolver.openInputStream(uri)!!.use { BatchParser.parse(it, name) }
-                    batchStatus.text = "Loaded $name — ${batchRows.size} certificates ready.\nFirst: ${batchRows.firstOrNull()?.get("name") ?: "-"}"
+                    batchRows = contentResolver.openInputStream(uri)!!.use {
+                        BatchParser.parse(it, name)
+                    }
+                    batchFileName = name
+                    rebuildBatch()
                     toast("${batchRows.size} rows loaded")
                 }
                 201 -> {
                     val producer = pendingSave ?: return; pendingSave = null
                     Thread {
-                        try { contentResolver.openOutputStream(uri)!!.use { it.write(producer()) }
+                        try {
+                            contentResolver.openOutputStream(uri)!!.use { it.write(producer()) }
                             runOnUiThread { toast("Saved successfully") }
-                        } catch (e: Exception) { runOnUiThread { toast("Save failed: ${e.message}") } }
+                        } catch (e: Exception) {
+                            runOnUiThread { toast("Save failed: ${e.message}") }
+                        }
                     }.start()
                 }
             }
         } catch (e: Exception) { toast("Error: ${e.message}") }
     }
+
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
     private fun saveFile(name: String, mime: String, producer: () -> ByteArray) {
         pendingSave = producer
         startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE); type = mime; putExtra(Intent.EXTRA_TITLE, name)
+            addCategory(Intent.CATEGORY_OPENABLE); type = mime
+            putExtra(Intent.EXTRA_TITLE, name)
         }, 201)
     }
-    private fun saveAsset(name: String, mime: String) = saveFile(name, mime) { assets.open(name).readBytes() }
-    private fun pngBytes(bmp: Bitmap): ByteArray { val o = ByteArrayOutputStream(); bmp.compress(Bitmap.CompressFormat.PNG, 100, o); return o.toByteArray() }
+
+    private fun saveAsset(name: String, mime: String) =
+        saveFile(name, mime) { assets.open(name).readBytes() }
+
+    private fun pngBytes(bmp: Bitmap): ByteArray {
+        val o = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.PNG, 100, o)
+        return o.toByteArray()
+    }
+
     private fun pdfBytes(bitmaps: List<Bitmap>): ByteArray {
         val doc = PdfDocument()
         bitmaps.forEachIndexed { i, bmp ->
             val page = doc.startPage(PdfDocument.PageInfo.Builder(842, 595, i + 1).create())
-            page.canvas.drawBitmap(bmp, null, RectF(0f, 0f, 842f, 595f), Paint(Paint.FILTER_BITMAP_FLAG))
+            page.canvas.drawBitmap(bmp, null, RectF(0f, 0f, 842f, 595f),
+                Paint(Paint.FILTER_BITMAP_FLAG))
             doc.finishPage(page)
         }
-        val o = ByteArrayOutputStream(); doc.writeTo(o); doc.close(); return o.toByteArray()
+        val o = ByteArrayOutputStream(); doc.writeTo(o); doc.close()
+        return o.toByteArray()
     }
+
     private fun batchData(row: Map<String, String>): CertData {
         val d = data()
         row["name"]?.takeIf { it.isNotBlank() }?.let { d.recipient = it }
@@ -264,21 +1704,178 @@ class MainActivity : Activity() {
         row["signatory_title"]?.takeIf { it.isNotBlank() }?.let { d.sign1Title = it }
         return d
     }
+
     private fun batchZip() {
         if (batchRows.isEmpty()) { toast("Upload an Excel/CSV file first"); return }
         saveFile("CertificateMitra-batch.zip", "application/zip") {
             val o = ByteArrayOutputStream(); val zip = ZipOutputStream(o)
             val used = mutableSetOf<String>()
             batchRows.forEachIndexed { i, row ->
-                val d = batchData(row); var name = "${safe(d.certId)}-${safe(d.recipient)}.png"
+                val d = batchData(row)
+                var name = "${safe(d.certId)}-${safe(d.recipient)}.png"
                 if (!used.add(name)) name = "${i + 1}-$name"
-                zip.putNextEntry(ZipEntry(name)); zip.write(pngBytes(render(d))); zip.closeEntry()
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(pngBytes(render(d)))
+                zip.closeEntry()
             }
             zip.close(); o.toByteArray()
         }
     }
+
     private fun batchPdf() {
         if (batchRows.isEmpty()) { toast("Upload an Excel/CSV file first"); return }
-        saveFile("CertificateMitra-batch.pdf", "application/pdf") { pdfBytes(batchRows.map { render(batchData(it)) }) }
+        saveFile("CertificateMitra-batch.pdf", "application/pdf") {
+            pdfBytes(batchRows.map { render(batchData(it)) })
+        }
+    }
+}
+
+/** Line icons drawn as vector paths — consistent 1.8-unit stroke on a 24 grid,
+ *  round caps/joins (Iconify/Lucide style). No emoji anywhere in the UI. */
+class IconView(context: android.content.Context, private val kind: String,
+               color: Int, private val sizePx: Int) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        this.color = color
+    }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL; this.color = color
+    }
+
+    fun setColor(c: Int) { paint.color = c; fill.color = c; invalidate() }
+
+    override fun onMeasure(wSpec: Int, hSpec: Int) = setMeasuredDimension(sizePx, sizePx)
+
+    override fun onDraw(canvas: Canvas) {
+        val s = minOf(width, height).toFloat() / 24f
+        paint.strokeWidth = 1.8f * s
+        fun p(vararg pts: Float): Path {
+            val path = Path()
+            path.moveTo(pts[0] * s, pts[1] * s)
+            var i = 2
+            while (i < pts.size) { path.lineTo(pts[i] * s, pts[i + 1] * s); i += 2 }
+            return path
+        }
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float) =
+            canvas.drawLine(x1 * s, y1 * s, x2 * s, y2 * s, paint)
+        fun circle(cx: Float, cy: Float, r: Float) =
+            canvas.drawCircle(cx * s, cy * s, r * s, paint)
+        fun rrect(x: Float, y: Float, w: Float, h: Float, r: Float) =
+            canvas.drawRoundRect(RectF(x * s, y * s, (x + w) * s, (y + h) * s),
+                r * s, r * s, paint)
+
+        when (kind) {
+            "home" -> {
+                canvas.drawPath(p(3f, 10.5f, 12f, 3f, 21f, 10.5f), paint)
+                canvas.drawPath(p(5.5f, 9f, 5.5f, 20.5f, 18.5f, 20.5f, 18.5f, 9f), paint)
+                canvas.drawPath(p(9.5f, 20.5f, 9.5f, 14.5f, 14.5f, 14.5f, 14.5f, 20.5f), paint)
+            }
+            "grid" -> {
+                rrect(3.5f, 3.5f, 7f, 7f, 1.8f); rrect(13.5f, 3.5f, 7f, 7f, 1.8f)
+                rrect(3.5f, 13.5f, 7f, 7f, 1.8f); rrect(13.5f, 13.5f, 7f, 7f, 1.8f)
+            }
+            "edit" -> {
+                canvas.drawPath(p(4f, 20f, 5f, 15.5f, 16.5f, 4f, 20f, 7.5f, 8.5f, 19f, 4f, 20f), paint)
+                line(14.5f, 6f, 18f, 9.5f)
+            }
+            "layers" -> {
+                canvas.drawPath(p(12f, 3f, 21f, 8f, 12f, 13f, 3f, 8f, 12f, 3f), paint)
+                canvas.drawPath(p(3.5f, 12.5f, 12f, 17f, 20.5f, 12.5f), paint)
+                canvas.drawPath(p(3.5f, 16.5f, 12f, 21f, 20.5f, 16.5f), paint)
+            }
+            "award" -> {
+                circle(12f, 9f, 5.5f)
+                canvas.drawPath(p(8.8f, 13.5f, 7f, 21f, 12f, 18.2f, 17f, 21f, 15.2f, 13.5f), paint)
+                canvas.drawCircle(12f * s, 9f * s, 1.6f * s, fill)
+            }
+            "check" -> canvas.drawPath(p(4.5f, 12.5f, 9.5f, 17.5f, 19.5f, 6.5f), paint)
+            "chevron" -> canvas.drawPath(p(9f, 5f, 16f, 12f, 9f, 19f), paint)
+            "search" -> { circle(10.5f, 10.5f, 6.5f); line(15.5f, 15.5f, 20.5f, 20.5f) }
+            "download" -> {
+                line(12f, 3.5f, 12f, 15f)
+                canvas.drawPath(p(6.5f, 10f, 12f, 15.5f, 17.5f, 10f), paint)
+                canvas.drawPath(p(4f, 17f, 4f, 20.5f, 20f, 20.5f, 20f, 17f), paint)
+            }
+            "upload" -> {
+                line(12f, 15.5f, 12f, 4.5f)
+                canvas.drawPath(p(6.5f, 9.5f, 12f, 4f, 17.5f, 9.5f), paint)
+                canvas.drawPath(p(4f, 17f, 4f, 20.5f, 20f, 20.5f, 20f, 17f), paint)
+            }
+            "file" -> {
+                canvas.drawPath(p(6f, 3f, 14f, 3f, 18.5f, 7.5f, 18.5f, 21f, 6f, 21f, 6f, 3f), paint)
+                canvas.drawPath(p(14f, 3f, 14f, 7.5f, 18.5f, 7.5f), paint)
+                line(9f, 12.5f, 15.5f, 12.5f); line(9f, 16f, 15.5f, 16f)
+            }
+            "table" -> {
+                rrect(3.5f, 4.5f, 17f, 15f, 2f)
+                line(3.5f, 9.5f, 20.5f, 9.5f); line(3.5f, 14.5f, 20.5f, 14.5f)
+                line(9.2f, 4.5f, 9.2f, 19.5f); line(15f, 4.5f, 15f, 19.5f)
+            }
+            "archive" -> {
+                rrect(3f, 4f, 18f, 4.5f, 1.2f)
+                canvas.drawPath(p(5f, 8.5f, 5f, 19.5f, 19f, 19.5f, 19f, 8.5f), paint)
+                line(9.5f, 13f, 14.5f, 13f)
+            }
+            "image" -> {
+                rrect(3.5f, 5f, 17f, 14f, 2f)
+                circle(8.8f, 9.8f, 1.7f)
+                canvas.drawPath(p(4.5f, 17.5f, 10f, 12.5f, 13.5f, 15.5f, 16f, 13f, 19.5f, 16.5f), paint)
+            }
+            "signature" -> {
+                val path = Path()
+                path.moveTo(3f * s, 17f * s)
+                path.cubicTo(6f * s, 8f * s, 8f * s, 8f * s, 9f * s, 14f * s)
+                path.cubicTo(10f * s, 19f * s, 12f * s, 10f * s, 14.5f * s, 11f * s)
+                path.cubicTo(17f * s, 12f * s, 18f * s, 16f * s, 21f * s, 14f * s)
+                canvas.drawPath(path, paint)
+                line(3.5f, 20.5f, 20.5f, 20.5f)
+            }
+            "expand" -> {
+                canvas.drawPath(p(4f, 9f, 4f, 4f, 9f, 4f), paint)
+                canvas.drawPath(p(15f, 4f, 20f, 4f, 20f, 9f), paint)
+                canvas.drawPath(p(20f, 15f, 20f, 20f, 15f, 20f), paint)
+                canvas.drawPath(p(9f, 20f, 4f, 20f, 4f, 15f), paint)
+            }
+            else -> circle(12f, 12f, 8f)
+        }
+    }
+}
+
+/** Subtle engraved decoration for the hero: concentric seal rings + fine
+ *  guilloche-style arcs in low-alpha gold. Flat colour only — no glow. */
+class HeroDecorView(context: android.content.Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        paint.color = 0xFFC9A227.toInt()
+        // seal rings, top-right, partly cropped
+        val cx = w * 0.94f; val cy = h * 0.02f
+        for (i in 0..4) {
+            paint.alpha = 46 - i * 8
+            paint.strokeWidth = 1.4f
+            canvas.drawCircle(cx, cy, (46 + i * 34) * resources.displayMetrics.density, paint)
+        }
+        // fine arcs bottom-left
+        val bx = w * 0.02f; val by = h * 1.02f
+        for (i in 0..3) {
+            paint.alpha = 30 - i * 6
+            canvas.drawCircle(bx, by, (40 + i * 30) * resources.displayMetrics.density, paint)
+        }
+        // hairline diamond row under the top edge
+        paint.alpha = 90; paint.style = Paint.Style.FILL
+        val d = resources.displayMetrics.density
+        var x = 22f * d
+        while (x < w - 20f * d) {
+            canvas.save(); canvas.translate(x, 10f * d); canvas.rotate(45f)
+            canvas.drawRect(-2.2f * d, -2.2f * d, 2.2f * d, 2.2f * d, paint)
+            canvas.restore()
+            x += 18f * d
+        }
+        paint.alpha = 255
     }
 }
