@@ -30,8 +30,8 @@ public class EdgeSmokeTest {
     });
     check("all templates extreme unicode/long/empty render",()->{
       String uni="সপ্তর্ষি ঘোষ हिन्दी 🎓 Ñoño "+"LongName".repeat(40);
-      CertData hard=new CertData(uni.repeat(3),uni,uni,uni.repeat(2),uni,uni.repeat(10),"৩১ ডিসেম্বর ২০২৬",uni,uni,uni,uni,uni);
-      CertData empty=new CertData("","","","","","","","","","","","");
+      CertData hard=new CertData(uni.repeat(3),uni,uni,uni.repeat(2),uni,uni.repeat(10),"৩১ ডিসেম্বর ২০২৬",uni,uni,uni,uni,uni,"1");
+      CertData empty=new CertData("","","","","","","","","","","","","");
       for(Template t:Templates.INSTANCE.getAll()){
         CertRenderer.INSTANCE.render(hard,t,null,null,null,3,0xFF00FF00,876,620,null);
         CertRenderer.INSTANCE.render(empty,t,null,null,null,99,-1,876,620,null);

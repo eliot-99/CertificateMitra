@@ -35,8 +35,8 @@ public class V4Test {
     Bitmap withWm=CertRenderer.INSTANCE.render(d,Templates.INSTANCE.getAll().get(0),null,null,null,0,null,876,620,null,null,0f,Collections.emptyList(),new BgTransform(),wm);
     assertTrue(hash(base)!=hash(withWm),"watermark/adjust/expiry/font changes render");
     // Bengali + Hindi font styles render distinct from serif
-    CertData bn=new CertData("প্রতিষ্ঠান","সার্টিফিকেট","সপ্তর্ষি ঘোষ","কোর্স","সম্পন্ন","অভিনন্দন","১৬ ডিসেম্বর ২০২৬","CM-1","পরিচালক","Director","","");
-    CertData hi=new CertData("संस्थान","प्रमाणपत्र","सप्तर्षि घोष","कोर्स","पूर्ण","बधाई","16 दिसंबर 2026","CM-2","निदेशक","Director","","");
+    CertData bn=new CertData("প্রতিষ্ঠান","সার্টিফিকেট","সপ্তর্ষি ঘোষ","কোর্স","সম্পন্ন","অভিনন্দন","১৬ ডিসেম্বর ২০২৬","CM-1","পরিচালক","Director","","","");
+    CertData hi=new CertData("संस्थान","प्रमाणपत्र","सप्तर्षि घोष","कोर्स","पूर्ण","बधाई","16 दिसंबर 2026","CM-2","निदेशक","Director","","","");
     Bitmap bBn=CertRenderer.INSTANCE.render(bn,Templates.INSTANCE.getAll().get(0),null,null,null,4,null,876,620,null);
     Bitmap bHi=CertRenderer.INSTANCE.render(hi,Templates.INSTANCE.getAll().get(0),null,null,null,5,null,876,620,null);
     assertTrue(hash(bBn)!=hash(bHi),"bengali vs hindi render");

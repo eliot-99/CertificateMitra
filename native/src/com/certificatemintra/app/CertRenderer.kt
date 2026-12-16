@@ -32,7 +32,9 @@ data class CertData(
     var sign1Name: String = "Director Name",
     var sign1Title: String = "Director",
     var sign2Name: String = "",
-    var sign2Title: String = ""
+    var sign2Title: String = "",
+    /** "", "1", "2", "3" (or free text) — place/position award. */
+    var position: String = ""
 )
 
 data class Template(
@@ -152,6 +154,7 @@ private class Ctx(
             v.equals(d.course.trim(), true) -> "course"
             v.equals(d.achievement.trim(), true) -> "achievement"
             v.equals(d.date.trim(), true) -> "date"
+            d.position.isNotBlank() && v.equals(CertRenderer.positionLabel(d.position), true) -> "position"
             else -> null
         }
     }
@@ -264,8 +267,8 @@ private class Ctx(
     fun seal(cx: Float, cy: Float, r: Float, outer: Int, inner: Int, starColor: Int,
              ribbon: Int? = null, wax: Boolean = false) {
         if (badge != null) {
-            val size = r * 3.7f
-            c.drawBitmap(badge, null, RectF(cx - size / 2, cy + r * 0.15f - size / 2, cx + size / 2, cy + r * 0.15f + size / 2), bmpPaint)
+            val size = r * 4.35f
+            c.drawBitmap(badge, null, RectF(cx - size / 2, cy - r * 0.18f - size / 2, cx + size / 2, cy - r * 0.18f + size / 2), bmpPaint)
             return
         }
         if (wax) {
@@ -464,12 +467,12 @@ private class Ctx(
         val rx = H * 0.135f; val ry = H * 0.265f
         stroke(color, H * 0.0028f, 215)
         c.drawArc(RectF(cx - rx, cy - ry, cx + rx, cy + ry), if (side < 0) 105f else -75f, 150f, false, p)
-        for (i in 0..9) {
-            val f = i / 9f
+        for (i in 0..12) {
+            val f = i / 12f
             val angDeg = if (side < 0) 112f + f * 136f else 68f - f * 136f
             val a = Math.toRadians(angDeg.toDouble())
             val lx = cx + cos(a).toFloat() * rx; val ly = cy + sin(a).toFloat() * ry
-            val len = H * (0.040f + sin(f * PI).toFloat() * 0.022f)
+            val len = H * (0.046f + sin(f * PI).toFloat() * 0.026f)
             leaf(lx, ly, len, angDeg + (if (side < 0) 128f else 52f), if (i % 3 == 2) accentC else color, 232)
         }
         diamond(cx, cy + ry + H * 0.018f, H * 0.007f, accentC)
@@ -564,6 +567,7 @@ object CertRenderer {
             36 -> splitDuo(r); 37 -> topo(r); 38 -> starburst(r); 39 -> editorial(r)
             else -> classic(r)
         }
+        drawPosition(r)
         drawCustomLogos(r)
         drawWatermark(r)
         drawExpiry(r)
@@ -601,6 +605,42 @@ object CertRenderer {
         val left = (maxLeft * tr.focalX.coerceIn(0f, 1f)).toInt().coerceIn(0, maxLeft)
         val top = (maxTop * tr.focalY.coerceIn(0f, 1f)).toInt().coerceIn(0, maxTop)
         return Rect(left, top, left + cropW, top + cropH)
+    }
+
+
+    /** "1" -> "1ST PLACE", "2" -> "2ND PLACE", "3" -> "3RD PLACE", else as typed. */
+    fun positionLabel(raw: String): String = when (raw.trim().lowercase()) {
+        "1", "1st", "first", "first place", "1st place" -> "1ST PLACE"
+        "2", "2nd", "second", "second place", "2nd place" -> "2ND PLACE"
+        "3", "3rd", "third", "third place", "3rd place" -> "3RD PLACE"
+        else -> raw.trim().uppercase()
+    }
+    fun positionRank(raw: String): Int = when (positionLabel(raw)) {
+        "1ST PLACE" -> 1; "2ND PLACE" -> 2; "3RD PLACE" -> 3; else -> 0
+    }
+
+    /** Metallic place pill, top-right inside the frame on every template. */
+    private fun drawPosition(r: Ctx) {
+        val raw = r.d.position.trim(); if (raw.isEmpty()) return
+        val label = positionLabel(raw)
+        val rank = positionRank(raw)
+        val (light, mid, dark) = when (rank) {
+            1 -> Triple(0xFFFFE082.toInt(), 0xFFD4A020.toInt(), 0xFF92680A.toInt())
+            2 -> Triple(0xFFF5F7FA.toInt(), 0xFFB0BAC7.toInt(), 0xFF697687.toInt())
+            3 -> Triple(0xFFFFCDA0.toInt(), 0xFFC4763E.toInt(), 0xFF7A421C.toInt())
+            else -> Triple(r.mix(r.accent, Color.WHITE, 0.45f), r.accent, r.mix(r.accent, Color.BLACK, 0.3f))
+        }
+        val size = r.H * 0.021f
+        val tw = r.measure(label, size, r.sansB, 0.14f)
+        val pw = tw + r.H * 0.085f; val ph = r.H * 0.046f
+        val x1 = r.W * 0.962f; val x0 = x1 - pw; val y0 = r.H * 0.128f
+        r.p.style = Paint.Style.FILL
+        r.p.shader = LinearGradient(x0, y0, x1, y0 + ph, intArrayOf(light, mid, dark), null, Shader.TileMode.CLAMP)
+        r.c.drawRoundRect(RectF(x0, y0, x1, y0 + ph), ph / 2, ph / 2, r.p); r.p.shader = null
+        r.stroke(Color.WHITE, max(1f, r.H * 0.0018f), 230)
+        r.c.drawRoundRect(RectF(x0, y0, x1, y0 + ph), ph / 2, ph / 2, r.p)
+        r.star(x0 + ph * 0.55f, y0 + ph / 2, ph * 0.26f, Color.WHITE)
+        r.txt(label, x0 + ph * 0.95f + tw / 2, y0 + ph * 0.68f, size, Color.WHITE, r.sansB, spacing = 0.14f)
     }
 
     private fun drawWatermark(r: Ctx) {
@@ -850,8 +890,8 @@ object CertRenderer {
     private fun swiss(r: Ctx) {
         val (W, H, t) = Triple(r.W, r.H, r.t)
         val x = W * 0.070f
-        r.rect(x, H * 0.072f, x + W * 0.030f, H * 0.080f, r.accent)
-        r.txt(r.d.org.uppercase(), x + W * 0.042f, H * 0.088f, H * 0.024f, t.text, r.sansB,
+        r.rect(x, H * 0.092f, x + W * 0.030f, H * 0.100f, r.accent)
+        r.txt(r.d.org.uppercase(), x + W * 0.042f, H * 0.108f, H * 0.024f, t.text, r.sansB,
             Paint.Align.LEFT, spacing = 0.16f, maxW = W * 0.55f)
         val hasLogo = r.logoAt(W * 0.930f, H * 0.082f, W * 0.16f, H * 0.070f)
         if (!hasLogo) r.certId(W * 0.930f, H * 0.088f, t.text, Paint.Align.RIGHT)
@@ -867,7 +907,7 @@ object CertRenderer {
         val headFont = r.head(r.sansB)
         var titleSize = H * 0.118f
         for (l in titleLines) titleSize = min(titleSize, r.fit(l, W * 0.54f, titleSize, headFont))
-        var ty = H * 0.128f + titleSize * 0.92f
+        var ty = H * 0.148f + titleSize * 0.92f
         for (l in titleLines) { r.txt(l, x, ty, titleSize, t.text, headFont, Paint.Align.LEFT); ty += titleSize * 1.04f }
         val titleBottom = ty - titleSize * 1.04f
         // right meta column aligned with the title block
@@ -1045,9 +1085,9 @@ object CertRenderer {
         val cx = W / 2
         val dome = if (r.accentOverridden) r.accent else 0xFFF97316.toInt()
         r.fill(r.mix(dome, Color.WHITE, 0.82f), r.decorAlpha)
-        r.c.drawArc(RectF(cx - H * 0.335f, -H * 0.335f, cx + H * 0.335f, H * 0.335f), 0f, 180f, true, r.p)
+        r.c.drawArc(RectF(cx - H * 0.275f, -H * 0.275f, cx + H * 0.275f, H * 0.275f), 0f, 180f, true, r.p)
         for (i in 0..3) {
-            val rad = H * (0.335f - i * 0.026f)
+            val rad = H * (0.275f - i * 0.022f)
             r.stroke(listOf(0xFF6D28D9.toInt(), 0xFFDB2777.toInt(), dome, 0xFFFBBF24.toInt())[i],
                 H * 0.0075f, 235 - i * 18)
             r.c.drawArc(RectF(cx - rad, -rad, cx + rad, rad), 0f, 180f, false, r.p)
@@ -1059,8 +1099,8 @@ object CertRenderer {
         }
         r.txt(r.d.org.uppercase(), cx, H * 0.205f, H * 0.028f, t.primary, r.sansB,
             spacing = 0.14f, maxW = W * 0.50f)
-        r.line(W * 0.07f, H * 0.335f, cx - H * 0.365f, H * 0.335f, dome, H * 0.0022f, 190)
-        r.line(cx + H * 0.365f, H * 0.335f, W * 0.93f, H * 0.335f, dome, H * 0.0022f, 190)
+        r.line(W * 0.07f, H * 0.305f, cx - H * 0.305f, H * 0.305f, dome, H * 0.0022f, 190)
+        r.line(cx + H * 0.305f, H * 0.305f, W * 0.93f, H * 0.305f, dome, H * 0.0022f, 190)
         r.bracketSet(0.045f, 0.955f, t.primary, W * 0.042f, H * 0.0036f)
         r.txt(r.d.title, cx, H * 0.425f, H * 0.050f, t.primary, r.head(r.serifB), maxW = W * 0.84f)
         r.txt("PROUDLY PRESENTED TO", cx, H * 0.470f, H * 0.0195f, 0xFFDB2777.toInt(), r.sansB,
@@ -1199,14 +1239,20 @@ object CertRenderer {
         r.rect(0f, 0f, W * 0.185f, H, 0xFF1D3557.toInt(), r.decorAlpha)
         r.rect(W * 0.185f, 0f, W * 0.192f, H, r.accent)
         val ax = W * 0.0925f
-        r.fill(0xFFE63946.toInt(), r.decorAlpha); r.c.drawCircle(ax, H * 0.185f, H * 0.082f, r.p)
-        r.stroke(Color.WHITE, H * 0.0016f, 160); r.c.drawCircle(ax, H * 0.185f, H * 0.098f, r.p)
+        r.fill(0xFFE63946.toInt(), r.decorAlpha); r.c.drawCircle(ax, H * 0.185f, H * 0.062f, r.p)
+        r.stroke(Color.WHITE, H * 0.0022f, 210); r.c.drawCircle(ax, H * 0.185f, H * 0.082f, r.p)
+        r.stroke(0xFFF4D35E.toInt(), H * 0.0016f, 190); r.c.drawCircle(ax, H * 0.185f, H * 0.098f, r.p)
         r.line(ax - W * 0.055f, H * 0.325f, ax + W * 0.055f, H * 0.325f, Color.WHITE, H * 0.0016f, 170)
         r.fill(0xFFF4D35E.toInt(), r.decorAlpha)
-        r.c.drawArc(RectF(ax - H * 0.082f, H * 0.375f, ax + H * 0.082f, H * 0.539f), 180f, 180f, true, r.p)
+        r.c.drawArc(RectF(ax - H * 0.062f, H * 0.395f, ax + H * 0.062f, H * 0.519f), 180f, 180f, true, r.p)
+        r.stroke(Color.WHITE, H * 0.0022f, 210)
+        r.c.drawArc(RectF(ax - H * 0.082f, H * 0.375f, ax + H * 0.082f, H * 0.539f), 180f, 180f, false, r.p)
         r.line(ax - W * 0.055f, H * 0.600f, ax + W * 0.055f, H * 0.600f, Color.WHITE, H * 0.0016f, 170)
-        r.poly(listOf(ax - H * 0.082f to H * 0.815f, ax + H * 0.082f to H * 0.815f, ax to H * 0.655f),
+        r.poly(listOf(ax - H * 0.062f to H * 0.800f, ax + H * 0.062f to H * 0.800f, ax to H * 0.680f),
             0xFF2A9D8F.toInt(), r.decorAlpha)
+        r.stroke(Color.WHITE, H * 0.0022f, 210)
+        val tri = Path(); tri.moveTo(ax - H * 0.082f, H * 0.815f); tri.lineTo(ax + H * 0.082f, H * 0.815f)
+        tri.lineTo(ax, H * 0.655f); tri.close(); r.c.drawPath(tri, r.p)
         r.diamond(ax, H * 0.895f, H * 0.010f, 0xFFF4D35E.toInt())
         centred(r, cx = W * 0.600f, maxW = W * 0.70f, head = r.sansB, body = r.sans, name = r.sansB, divider = 0)
         stdFooter(r, cx = W * 0.600f, spread = 0.24f, halfW = 0.072f)
@@ -1440,10 +1486,10 @@ object CertRenderer {
             val wdt = W * 0.052f; val depth = H * 0.022f
             r.poly(listOf(x0 to top, x0 + wdt to top, x0 + wdt + depth * 0.7f to top - depth, x0 + depth * 0.7f to top - depth),
                 r.mix(r.t.primary, Color.WHITE, 0.45f), r.decorAlpha)
-            r.rect(x0, top, x0 + wdt, baseY, if (i % 2 == 0) r.t.primary else r.accent, r.decorAlpha)
+            r.rect(x0, top, x0 + wdt, baseY, r.mix(r.t.primary, r.accent, i * 0.28f), r.decorAlpha)
             r.poly(listOf(x0 + wdt to top, x0 + wdt + depth * 0.7f to top - depth,
                 x0 + wdt + depth * 0.7f to baseY - depth, x0 + wdt to baseY),
-                r.mix(if (i % 2 == 0) r.t.primary else r.accent, Color.BLACK, 0.28f), r.decorAlpha)
+                r.mix(r.mix(r.t.primary, r.accent, i * 0.28f), Color.BLACK, 0.28f), r.decorAlpha)
         }
         r.line(W * 0.06f, H * 0.07f, W * 0.94f, H * 0.07f, r.t.primary, H * 0.003f)
         r.line(W * 0.06f, H * 0.082f, W * 0.94f, H * 0.082f, r.accent, H * 0.0014f, 180)
@@ -1477,6 +1523,11 @@ object CertRenderer {
             r.fill(r.t.primary, 80)
             r.c.drawCircle(W * (0.835f + col * 0.019f), H * (0.075f + row * 0.030f), H * 0.0042f, r.p)
         }
+        for (row in 0..3) for (col in 0..6) {
+            r.fill(r.accent, 70)
+            r.c.drawCircle(W * (0.075f + col * 0.019f), H * (0.820f + row * 0.030f), H * 0.0042f, r.p)
+        }
+        r.stroke(r.t.primary, H * 0.0016f, 150); r.c.drawRect(W * 0.045f, H * 0.055f, W * 0.955f, H * 0.945f, r.p)
         r.bracketSet(0.060f, 0.078f, r.t.primary, W * 0.040f, H * 0.0036f)
         centred(r, head = r.sansB, body = r.sans, name = r.sansB, divider = 0, pill = true); stdFooter(r)
         r.certId(W * 0.945f, H * 0.28f, r.t.text, Paint.Align.RIGHT)
@@ -1513,6 +1564,12 @@ object CertRenderer {
         r.stroke(r.accent, H * 0.0026f, 220)
         r.c.drawRoundRect(RectF(W * 0.815f, H * 0.440f, W * 0.905f, H * 0.560f), H * 0.010f, H * 0.010f, r.p)
         r.fill(r.accent); r.c.drawCircle(W * 0.838f, H * 0.465f, H * 0.007f, r.p)
+        for (i in 0..3) { val py = H * (0.465f + i * 0.028f)
+            r.line(W * 0.795f, py, W * 0.815f, py, r.accent, H * 0.0024f, 200)
+            r.line(W * 0.905f, py, W * 0.925f, py, r.accent, H * 0.0024f, 200) }
+        for (i in 0..2) { val y = H * (0.22f + i * 0.28f)
+            r.line(W * 0.065f, y, W * 0.115f, y, r.accent, H * 0.0022f, 130)
+            r.stroke(r.accent, H * 0.0018f, 130); r.c.drawCircle(W * 0.065f, y, H * 0.009f, r.p) }
         centred(r, cx = W * 0.425f, maxW = W * 0.66f, head = r.monoB, body = r.sans, name = r.sansB, divider = 2, pill = true)
         stdFooter(r, cx = W * 0.425f, spread = 0.225f, halfW = 0.068f); r.certId(W * 0.065f, H * 0.095f, r.accent)
     }
@@ -1555,10 +1612,10 @@ object CertRenderer {
             }
             r.p.strokeCap = Paint.Cap.BUTT
         }
-        brush(-W * 0.02f, H * 0.135f, W * 0.30f, H * 0.045f, H * 0.040f, r.accent, 210)
-        brush(-W * 0.02f, H * 0.195f, W * 0.22f, H * 0.115f, H * 0.026f, r.t.primary, 195)
-        brush(W * 1.02f, H * 0.915f, W * 0.78f, H * 0.995f, H * 0.038f, r.t.primary, 210)
-        brush(W * 1.02f, H * 0.860f, W * 0.84f, H * 0.925f, H * 0.024f, r.accent, 195)
+        brush(-W * 0.02f, H * 0.125f, W * 0.26f, H * 0.050f, H * 0.026f, r.accent, 205)
+        brush(-W * 0.02f, H * 0.175f, W * 0.19f, H * 0.110f, H * 0.017f, r.t.primary, 190)
+        brush(W * 1.02f, H * 0.925f, W * 0.80f, H * 0.990f, H * 0.025f, r.t.primary, 205)
+        brush(W * 1.02f, H * 0.875f, W * 0.86f, H * 0.930f, H * 0.016f, r.accent, 190)
         r.bracketSet(0.055f, 0.070f, r.t.primary, W * 0.040f, H * 0.0034f)
         centred(r, head = r.sansB, body = r.sans, name = r.serifB, divider = 0, pill = true); stdFooter(r)
         r.certId(W * 0.945f, H * 0.09f, r.t.text, Paint.Align.RIGHT)

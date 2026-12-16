@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * CertificateMitra v5.0 — premium programmatic UI (no Compose).
+ * CertificateMitra v6.0 — premium programmatic UI (no Compose).
  * Four screens behind a bottom navigation bar: Home / Templates / Editor / Batch.
  * All v1 behaviour is preserved: fields, PNG-only signatures, logo, single
  * PNG/PDF download, Excel/CSV batch (demo + upload + ZIP/PDF), badge, font, accent.
@@ -66,6 +66,7 @@ class MainActivity : Activity() {
     private var sig2: Bitmap? = null
     private var sig1Name = ""; private var sig2Name = ""
     private var badgeChoice: String? = null
+    private var placeBadgeStyle = "rosette" // rosette|medal|shield|laurel
     private var bgImage: Bitmap? = null
     private var bgName = ""
     private var bgOpacity = 0.28f
@@ -121,6 +122,8 @@ class MainActivity : Activity() {
     private lateinit var fontRow: LinearLayout
     private lateinit var accentRow: LinearLayout
     private lateinit var badgeRow: LinearLayout
+    private lateinit var positionRow: LinearLayout
+    private lateinit var placeBadgeRow: LinearLayout
     private lateinit var uploadCol: LinearLayout
     private lateinit var bgCol: LinearLayout
     private lateinit var uploadStatus: TextView
@@ -281,7 +284,7 @@ class MainActivity : Activity() {
         fun f(k: String) = fields[k]?.text?.toString()?.trim() ?: ""
         return CertData(f("org"), f("title"), f("recipient"), f("course"), f("achievement"),
             f("body"), f("date"), f("certId"), f("sign1Name"), f("sign1Title"),
-            f("sign2Name"), f("sign2Title"))
+            f("sign2Name"), f("sign2Title"), f("position"))
     }
 
     /** v1 auto-badge mapping for the first 8 templates; any later template
@@ -303,13 +306,21 @@ class MainActivity : Activity() {
 
     private fun badgeBitmapFor(name: String): Bitmap? {
         if (badgeCache.containsKey(name)) return badgeCache[name]
-        val bmp = try { BitmapFactory.decodeStream(assets.open("badge-$name.png")) }
+        val asset = if (name.startsWith("place-")) "$name.png" else "badge-$name.png"
+        val bmp = try { BitmapFactory.decodeStream(assets.open(asset)) }
                   catch (e: Exception) { null }
         badgeCache[name] = bmp
         return bmp
     }
 
-    private fun badgeBitmap(): Bitmap? = badgeBitmapFor(badgeChoice ?: autoBadgeName(templateIdx))
+    /** Place badge (gold/silver/bronze) replaces the seal when a position is set. */
+    private fun placeBadgeName(position: String, style: String = placeBadgeStyle): String? {
+        val rank = CertRenderer.positionRank(position)
+        return if (rank in 1..3) "place-$rank-${style.lowercase()}" else null
+    }
+    private fun badgeBitmap(): Bitmap? =
+        placeBadgeName(fields["position"]?.text?.toString() ?: "")?.let { badgeBitmapFor(it) }
+            ?: badgeBitmapFor(badgeChoice ?: autoBadgeName(templateIdx))
 
     private fun logoPlacements() = logos.map { LogoPlacement(it.bitmap, it.x, it.y, it.size, it.plate) }
     private fun bgTransform() = BgTransform(bgFocalX, bgFocalY, bgZoom)
@@ -342,7 +353,8 @@ class MainActivity : Activity() {
 
     /** One certificate to export/share (per-row template/logo/email/expiry). */
     data class BatchItem(val data: CertData, val templateIdx: Int,
-        val logos: List<LogoPlacement>, val email: String = "", val expiry: String? = null)
+        val logos: List<LogoPlacement>, val email: String = "", val expiry: String? = null,
+        val badgeStyle: String? = null)
 
     /** Immutable-at-click renderer with per-item template/logo overrides. */
     inner class RenderSnap(
@@ -359,8 +371,9 @@ class MainActivity : Activity() {
             val opts = baseOpts.copy(
                 qrPayload = if (qr) qrPayload(item.data) else null,
                 expiry = item.expiry ?: baseOpts.expiry)
+            val placeBadge = placeBadgeName(item.data.position, item.badgeStyle ?: placeBadgeStyle)
             return CertRenderer.render(item.data, Templates.all[idx], null, s1, s2,
-                fs, acc, w, h, badgeBitmapFor(badgeChoiceSnap ?: autoBadgeName(idx)),
+                fs, acc, w, h, badgeBitmapFor(placeBadge ?: badgeChoiceSnap ?: autoBadgeName(idx)),
                 bgImg, bgOp, item.logos, bgTr, opts)
         }
     }
@@ -481,7 +494,7 @@ class MainActivity : Activity() {
                 .apply { gravity = Gravity.CENTER_HORIZONTAL }
         })
         splash.addView(col)
-        splash.addView(tv("v5.0", 12f, faint, true).apply {
+        splash.addView(tv("v6.0", 12f, faint, true).apply {
             gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
                 .apply { setMargins(0, 0, 0, dp(28)) }
@@ -581,7 +594,7 @@ class MainActivity : Activity() {
             setPadding(dp(2), dp(3), 0, 0)
         })
         bar.addView(names)
-        bar.addView(pill("v5.0", goldTint, goldDeep))
+        bar.addView(pill("v6.0", goldTint, goldDeep))
         return bar
     }
 
@@ -817,7 +830,7 @@ class MainActivity : Activity() {
         }
         col.addView(how)
 
-        col.addView(tv("CertificateMitra v5.0 · Original template designs · Your data never leaves this device",
+        col.addView(tv("CertificateMitra v6.0 · Original template designs · Your data never leaves this device",
             11.5f, faint, lineMul = 1.4f).apply {
             gravity = Gravity.CENTER; setPadding(dp(28), dp(14), dp(28), 0)
         })
@@ -1207,6 +1220,12 @@ class MainActivity : Activity() {
         field(recipient, "course", "Course / program", d0.course, "e.g. Advanced Python")
         field(recipient, "achievement", "Achievement line", d0.achievement,
             "e.g. Completed with Distinction")
+        field(recipient, "position", "Position / place (optional)", "",
+            "1, 2, 3 — or type e.g. Runner-up. Blank = no place badge")
+        recipient.addView(eyebrow("Place certificate", muted).apply { setPadding(0, dp(14), 0, dp(8)) })
+        positionRow = hRow(Gravity.TOP)
+        recipient.addView(positionRow)
+        rebuildPositionRow()
         col.addView(recipient)
 
         val wording = card()
@@ -1275,6 +1294,13 @@ class MainActivity : Activity() {
         badgeScroll.addView(badgeRow)
         design.addView(badgeScroll)
         rebuildBadgeRow()
+        design.addView(eyebrow("1st / 2nd / 3rd badge style", muted).apply { setPadding(0, dp(18), 0, dp(8)) })
+        design.addView(tv("Gold for 1st, silver for 2nd, bronze for 3rd — pick the badge design. " +
+            "It replaces the seal when a position is set in Step 1.",
+            13f, muted, lineMul = 1.4f))
+        placeBadgeRow = hRow(Gravity.TOP).apply { setPadding(0, dp(10), 0, 0) }
+        design.addView(placeBadgeRow)
+        rebuildPlaceBadgeRow()
         design.addView(divider())
         design.addView(eyebrow("Background image", muted).apply { setPadding(0, 0, 0, dp(4)) })
         design.addView(tv("Upload your own background photo or artwork. It fills the whole certificate — " +
@@ -1566,6 +1592,64 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0); maxLines = 1
             })
             badgeRow.addView(c)
+        }
+    }
+
+    private fun rebuildPositionRow() {
+        if (!::positionRow.isInitialized) return
+        positionRow.removeAllViews()
+        val current = fields["position"]?.text?.toString()?.trim() ?: ""
+        val options = listOf("None" to "", "1st" to "1", "2nd" to "2", "3rd" to "3")
+        for ((label, v) in options) {
+            val selected = current == v || (v.isNotEmpty() &&
+                CertRenderer.positionRank(current).toString() == v)
+            val chip = tv(label, 14f, if (selected) Color.WHITE else navy, true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(if (selected) navy else fieldBg, 14, if (selected) navy else border)
+                layoutParams = lp(0, dp(48), weight = 1f, r = if (label == "3rd") 0 else 8)
+                isClickable = true; isFocusable = true
+                contentDescription = "position-$label"
+                setOnClickListener {
+                    fields["position"]?.setText(v)
+                    rebuildPositionRow(); rebuildPlaceBadgeRow(); refreshPreview()
+                }
+            }
+            positionRow.addView(chip)
+        }
+    }
+
+    private fun rebuildPlaceBadgeRow() {
+        if (!::placeBadgeRow.isInitialized) return
+        placeBadgeRow.removeAllViews()
+        val rank = CertRenderer.positionRank(fields["position"]?.text?.toString() ?: "")
+            .takeIf { it in 1..3 } ?: 1
+        val styles = listOf("Rosette" to "rosette", "Medal" to "medal",
+            "Shield" to "shield", "Laurel" to "laurel")
+        for ((label, v) in styles) {
+            val selected = placeBadgeStyle == v
+            val c = vCol().apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = lp(0, -2, weight = 1f, r = if (v == "laurel") 0 else 8)
+                isClickable = true; isFocusable = true
+                contentDescription = "place-badge-$label"
+                setOnClickListener { placeBadgeStyle = v; rebuildPlaceBadgeRow(); refreshPreview() }
+            }
+            val ring = FrameLayout(this).apply {
+                background = rounded(if (selected) goldTint else fieldBg, 16,
+                    if (selected) gold else border, if (selected) 2 else 1)
+                layoutParams = lp(dp(64), dp(64))
+            }
+            badgeBitmapFor("place-$rank-$v")?.let { bmp ->
+                ring.addView(ImageView(this).apply {
+                    setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_CENTER
+                    layoutParams = FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER)
+                })
+            }
+            c.addView(ring)
+            c.addView(tv(label, 11f, if (selected) navy else muted, selected).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0); maxLines = 1
+            })
+            placeBadgeRow.addView(c)
         }
     }
 
@@ -1914,7 +1998,7 @@ class MainActivity : Activity() {
             "date" to false, "certificate_id" to false,
             "signatory_name" to false, "signatory_title" to false,
             "email" to false, "template" to false, "logo" to false,
-            "expiry_date" to false)
+            "expiry_date" to false, "position" to false, "badge" to false)
         columns.chunked(3).forEach { group ->
             val r = hRow().apply { setPadding(0, 0, 0, dp(8)) }
             group.forEach { (name, required) ->
@@ -1939,7 +2023,8 @@ class MainActivity : Activity() {
             "Empty cells fall back to the values in the Editor.",
             "Works with .xlsx and .csv files.",
             "template = template name or number (1-40) per row. logo = logo number (1-6) or none.",
-            "email enables per-person WhatsApp/email sharing. Blank certificate_id gets a unique auto ID."
+            "email enables per-person WhatsApp/email sharing. Blank certificate_id gets a unique auto ID.",
+            "position = 1, 2 or 3 for 1st/2nd/3rd place certificates. badge = rosette, medal, shield or laurel."
         ).forEach { rule ->
             val r = hRow(Gravity.TOP).apply { setPadding(0, dp(7), 0, 0) }
             r.addView(IconView(this, "check", green, dp(16)).apply {
@@ -2002,7 +2087,7 @@ class MainActivity : Activity() {
         actionsCard.addView(batchActions)
         col.addView(actionsCard)
 
-        col.addView(tv("CertificateMitra v5.0 · Batch files are processed on this device only",
+        col.addView(tv("CertificateMitra v6.0 · Batch files are processed on this device only",
             11.5f, faint).apply {
             gravity = Gravity.CENTER; setPadding(dp(24), dp(14), dp(24), 0)
         })
@@ -2358,6 +2443,7 @@ class MainActivity : Activity() {
         o.put("templateIdx", templateIdx); o.put("fontStyle", fontStyle)
         o.put("accent", accent ?: JSONObject.NULL)
         o.put("badgeChoice", badgeChoice ?: JSONObject.NULL)
+        o.put("placeBadgeStyle", placeBadgeStyle)
         o.put("bgOpacity", bgOpacity.toDouble()); o.put("bgFocalX", bgFocalX.toDouble())
         o.put("bgFocalY", bgFocalY.toDouble()); o.put("bgZoom", bgZoom.toDouble())
         o.put("qrEnabled", qrEnabled); o.put("printReady", printReady); o.put("autoId", autoId)
@@ -2390,6 +2476,8 @@ class MainActivity : Activity() {
             fontStyle = o.optInt("fontStyle", fontStyle).coerceIn(0, 5)
             accent = if (o.isNull("accent")) null else o.optInt("accent")
             badgeChoice = if (o.isNull("badgeChoice")) null else o.optString("badgeChoice").ifBlank { null }
+            placeBadgeStyle = o.optString("placeBadgeStyle", "rosette")
+                .takeIf { it in listOf("rosette", "medal", "shield", "laurel") } ?: "rosette"
             bgOpacity = o.optDouble("bgOpacity", bgOpacity.toDouble()).toFloat().coerceIn(0f, 1f)
             bgFocalX = o.optDouble("bgFocalX", 0.5).toFloat().coerceIn(0f, 1f)
             bgFocalY = o.optDouble("bgFocalY", 0.5).toFloat().coerceIn(0f, 1f)
@@ -2420,6 +2508,8 @@ class MainActivity : Activity() {
         if (::fontRow.isInitialized) rebuildFontRow()
         if (::accentRow.isInitialized) rebuildAccentRow()
         if (::badgeRow.isInitialized) rebuildBadgeRow()
+        if (::positionRow.isInitialized) rebuildPositionRow()
+        if (::placeBadgeRow.isInitialized) rebuildPlaceBadgeRow()
         if (::bgCol.isInitialized) rebuildBgControls()
         if (::uploadCol.isInitialized) rebuildUploads()
         if (::v4Col.isInitialized) rebuildV4()
@@ -2848,7 +2938,7 @@ class MainActivity : Activity() {
         }.apply { layoutParams = lp(0, dp(48), weight = 1f, l = 6) })
         backup.addView(backupRow)
         moreCol.addView(backup)
-        moreCol.addView(tv("CertificateMitra v5.0 · 40 templates · QR verify · Profiles · History",
+        moreCol.addView(tv("CertificateMitra v6.0 · 40 templates · QR verify · Profiles · History",
             11.5f, faint).apply {
             gravity = Gravity.CENTER; setPadding(dp(24), dp(14), dp(24), 0)
         })
@@ -3180,9 +3270,12 @@ class MainActivity : Activity() {
             else "CM-${autoIdOffset + 1}"
         row["signatory_name"]?.takeIf { it.isNotBlank() }?.let { d.sign1Name = it }
         row["signatory_title"]?.takeIf { it.isNotBlank() }?.let { d.sign1Title = it }
+        row["position"]?.takeIf { it.isNotBlank() }?.let { d.position = it }
+        val style = row["badge"]?.trim()?.lowercase()
+            ?.takeIf { it in listOf("rosette", "medal", "shield", "laurel") }
         return BatchItem(d, templateIndexFor(row["template"]), logosFor(row["logo"]),
             row["email"]?.trim() ?: "",
-            row["expiry_date"]?.takeIf { it.isNotBlank() })
+            row["expiry_date"]?.takeIf { it.isNotBlank() }, style)
     }
 
     private fun batchItems(): List<BatchItem> {

@@ -12,6 +12,10 @@ Professional certificate generator for organizations — Android, native Kotlin.
 - Demo batch Excel/CSV included in app and website
 - On-device only, no account
 
+## v6.0
+
+1st/2nd/3rd place certificates: position field + None/1st/2nd/3rd selector, metallic place pill, four original badge designs (Rosette/Medal/Shield/Laurel) in gold/silver/bronze as PNG+SVG assets, batch `position`/`badge` columns, demo files updated. Template polish: Sunset, Bauhaus, Brushstroke, Circuit, Isometric, Riso, Laurel, Swiss.
+
 ## v5.0
 
 All 40 templates redesigned premium/professional (corner geometry perfected, dummy shapes removed); dark mode removed completely.
@@ -32,10 +36,10 @@ QR verification + in-app verify, organization profiles, history/re-download, cus
 - Single/batch PNG, PDF and ZIP export streams one certificate at a time from a click-time snapshot.
 
 ## Batch format
-`name,course,achievement,date,certificate_id,signatory_name,signatory_title,email,template,logo,expiry_date` — name required, one row per certificate.
+`name,course,achievement,date,certificate_id,signatory_name,signatory_title,email,template,logo,expiry_date,position,badge` — name required, one row per certificate.
 
 ## Build
 `bash native/build.sh` (manual aapt2 + Kotlin + d8 toolchain, no Gradle)
 `bash robo-test/run.sh` renders all 40 templates and tests Excel/CSV parsing (including Excel BOM CSV and real Excel date cells).
 
-Version: 5.0
+Version: 6.0

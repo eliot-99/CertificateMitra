@@ -8,7 +8,8 @@ import java.util.zip.ZipInputStream
 
 object BatchParser {
     val columns = listOf("name", "course", "achievement", "date", "certificate_id",
-        "signatory_name", "signatory_title", "email", "template", "logo", "expiry_date")
+        "signatory_name", "signatory_title", "email", "template", "logo", "expiry_date",
+        "position", "badge")
     const val MAX_FILE_BYTES = 25 * 1024 * 1024
     /** Non-fatal problems from the last parse (formula cells, etc.). */
     @Volatile var lastWarnings: List<String> = emptyList()
@@ -64,6 +65,8 @@ object BatchParser {
             "template_name", "design" -> "template"
             "logo_no", "logo_number", "logo_name" -> "logo"
             "expiry", "valid_until", "validity", "valid_till" -> "expiry_date"
+            "place", "rank", "standing" -> "position"
+            "badge_style", "medal", "medal_style" -> "badge"
             else -> h
         }
     }

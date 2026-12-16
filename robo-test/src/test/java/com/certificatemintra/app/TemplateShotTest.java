@@ -6,12 +6,12 @@ import java.io.*;
 @RunWith(RobolectricTestRunner.class) @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk=34)
 public class TemplateShotTest {
   @Test public void shoot() throws Exception {
-    CertData d = new CertData("Institute of Excellence","Certificate of Achievement","Aarav Sharma","Advanced Python Programming","Completed with Distinction","This certificate is proudly presented in recognition of outstanding dedication, successful completion of the program, and exemplary performance throughout the course.","16 December 2026","CM-2026-001","Dr. Priya Sen","Director","","");
+    CertData d = new CertData("Institute of Excellence","Certificate of Achievement","Aarav Sharma","Advanced Python Programming","Completed with Distinction","This certificate is proudly presented in recognition of outstanding dedication, successful completion of the program, and exemplary performance throughout the course.","16 December 2026","CM-2026-001","Dr. Priya Sen","Director","","","");
     for (int i=0;i<Templates.INSTANCE.getAll().size();i++){
       String[] badges={"gold","navy","emerald","red","gold"};
       Bitmap badge = android.graphics.BitmapFactory.decodeFile("/home/hatch/workspace/certificatemintra-app/native/assets/badge-"+badges[i%badges.length]+".png");
       Bitmap b = CertRenderer.INSTANCE.render(d, Templates.INSTANCE.getAll().get(i), null, null, null, 0, null, 1754, 1240, badge);
-      File f = new File("/home/hatch/workspace/certificatemintra-app/qa/templates-v5/template-"+(i+1)+"-"+Templates.INSTANCE.getAll().get(i).getName().replace(' ','-')+".png");
+      File f = new File("/home/hatch/workspace/certificatemintra-app/qa/templates-v6/template-"+(i+1)+"-"+Templates.INSTANCE.getAll().get(i).getName().replace(' ','-')+".png");
       try(FileOutputStream o=new FileOutputStream(f)){ b.compress(Bitmap.CompressFormat.PNG,100,o); }
       System.out.println(f.getName()+" "+f.length());
     }
@@ -151,7 +151,7 @@ public class TemplateShotTest {
     int rp=multi.getPixel((int)(1754*0.84),(int)(1240*0.11));
     if(android.graphics.Color.red(lp)<200||android.graphics.Color.blue(rp)<200)
       throw new AssertionError("multi-logo placement wrong "+Integer.toHexString(lp)+" "+Integer.toHexString(rp));
-    File mf=new File("/home/hatch/workspace/certificatemintra-app/qa/templates-v5/multi-logo-bg-position.png");
+    File mf=new File("/home/hatch/workspace/certificatemintra-app/qa/templates-v6/multi-logo-bg-position.png");
     mf.getParentFile().mkdirs();
     try(FileOutputStream o=new FileOutputStream(mf)){ CertRenderer.INSTANCE.render(d,Templates.INSTANCE.getAll().get(13),null,null,null,0,null,1754,1240,null,bgImg,0.30f,logos,new BgTransform(0.15f,0.85f,1.8f)).compress(Bitmap.CompressFormat.PNG,100,o); }
     System.out.println("v3 bg focal/zoom + multi-logo placement PASS");
@@ -163,13 +163,13 @@ public class TemplateShotTest {
       "Completed with Highest Distinction and Honours",
       "This certificate is proudly presented in recognition of outstanding dedication, exceptional achievement, successful completion of every module, and exemplary performance throughout the entire professional programme.",
       "16 December 2026","CM-2026-VERY-LONG-CERTIFICATE-ID-0001","Professor Dr. Priyadarshini Sen","Director of Academic Affairs",
-      "Professor Jonathan Reed","Head of Department");
+      "Professor Jonathan Reed","Head of Department","2");
     for(int fs=0;fs<3;fs++){
       Bitmap out=CertRenderer.INSTANCE.render(hard,Templates.INSTANCE.getAll().get(0),logo,logo,logo,fs,0xFF2563EB,1754,1240,logo,bgImg,0.25f);
       File hf=new File("/home/hatch/workspace/certificatemintra-app/qa/bg-v23/long-text-font"+fs+".png");
       try(FileOutputStream o=new FileOutputStream(hf)){out.compress(Bitmap.CompressFormat.PNG,100,o);}
     }
-    CertData empty=new CertData("Org","Certificate","Only Name","","","","","","","","","");
+    CertData empty=new CertData("Org","Certificate","Only Name","","","","","","","","","","");
     CertRenderer.INSTANCE.render(empty,Templates.INSTANCE.getAll().get(10),null,null,null,0,null,1754,1240,null,null,0f);
     System.out.println("long-text/empty/logo/signature/font renders PASS");
   }
