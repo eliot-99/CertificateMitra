@@ -22,7 +22,7 @@ import java.util.*;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = 34, qualifiers = "w390dp-h844dp-xhdpi")
 public class UiShotTest {
-  static final String OUT = "/home/hatch/workspace/certificatemintra-app/qa/ui-v21/";
+  static final String OUT = "/home/hatch/workspace/certificatemintra-app/qa/ui-v30/";
   Activity a;
 
   View find(View v, String desc) {
@@ -123,11 +123,26 @@ public class UiShotTest {
     Field fbg = MainActivity.class.getDeclaredField("bgImage"); fbg.setAccessible(true); fbg.set(a, bgImg);
     Field fbn = MainActivity.class.getDeclaredField("bgName"); fbn.setAccessible(true); fbn.set(a, "campus-photo.jpg");
     Field fbo = MainActivity.class.getDeclaredField("bgOpacity"); fbo.setAccessible(true); fbo.setFloat(a, 0.35f);
+    Field ffx = MainActivity.class.getDeclaredField("bgFocalX"); ffx.setAccessible(true); ffx.setFloat(a, 0.18f);
+    Field ffy = MainActivity.class.getDeclaredField("bgFocalY"); ffy.setAccessible(true); ffy.setFloat(a, 0.82f);
+    Field fz = MainActivity.class.getDeclaredField("bgZoom"); fz.setAccessible(true); fz.setFloat(a, 1.7f);
+    // two organization logos via LogoItem reflection
+    Bitmap logoBmp = android.graphics.BitmapFactory.decodeFile("/home/hatch/workspace/certificatemintra-app/native/assets/logo-mark.png");
+    Class<?> logoItemCls = Class.forName("com.certificatemintra.app.MainActivity$LogoItem");
+    java.lang.reflect.Constructor<?> lc = logoItemCls.getDeclaredConstructor(Bitmap.class,String.class,float.class,float.class,float.class,boolean.class);
+    lc.setAccessible(true);
+    Field flogos = MainActivity.class.getDeclaredField("logos"); flogos.setAccessible(true);
+    java.util.List logos = (java.util.List) flogos.get(a);
+    logos.add(lc.newInstance(logoBmp,"institute-logo.png",0.16f,0.11f,0.13f,true));
+    logos.add(lc.newInstance(logoBmp,"partner-logo.png",0.84f,0.11f,0.13f,true));
+    Method rup = MainActivity.class.getDeclaredMethod("rebuildUploads"); rup.setAccessible(true); rup.invoke(a);
     Method rbg = MainActivity.class.getDeclaredMethod("rebuildBgControls"); rbg.setAccessible(true); rbg.invoke(a);
     Method rp = MainActivity.class.getDeclaredMethod("refreshPreview"); rp.setAccessible(true); rp.invoke(a);
     scrollBy(0); shot("07b-editor-bg-preview");
     scrollBy(3550); shot("07c-editor-bg-controls");
-    scrollBy(4450); shot("07d-editor-uploads");
+    scrollBy(4300); shot("07c2-editor-bg-position");
+    scrollBy(5750); shot("07d-editor-uploads");
+    scrollBy(6350); shot("07e-editor-logo-controls");
     nav("nav-batch"); shot("08-batch");
     scrollBy(1300); shot("09-batch-scroll");
 

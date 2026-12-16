@@ -23,6 +23,6 @@ PASS=$(grep '^storePassword=' ../key.properties | cut -d= -f2-)
 ALIAS=$(grep '^keyAlias=' ../key.properties | cut -d= -f2-)
 "$BT/apksigner" sign --min-sdk-version 26 --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
   --ks ../certificatemintra.keystore --ks-pass "pass:$PASS" --key-pass "pass:$PASS" --ks-key-alias "$ALIAS" \
-  --out ../dist/CertificateMitra-v2.3.apk build/app-aligned.apk
-"$BT/apksigner" verify ../dist/CertificateMitra-v2.3.apk
-ls -lh ../dist/CertificateMitra-v2.3.apk; sha256sum ../dist/CertificateMitra-v2.3.apk
+  --out ../dist/CertificateMitra-v3.0.apk build/app-aligned.apk
+"$BT/apksigner" verify ../dist/CertificateMitra-v3.0.apk
+ls -lh ../dist/CertificateMitra-v3.0.apk; sha256sum ../dist/CertificateMitra-v3.0.apk

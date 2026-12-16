@@ -23,7 +23,7 @@ import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 
 /**
- * CertificateMitra v2.3 — premium programmatic UI (no Compose).
+ * CertificateMitra v3.0 — premium programmatic UI (no Compose).
  * Four screens behind a bottom navigation bar: Home / Templates / Editor / Batch.
  * All v1 behaviour is preserved: fields, PNG-only signatures, logo, single
  * PNG/PDF download, Excel/CSV batch (demo + upload + ZIP/PDF), badge, font, accent.
@@ -52,14 +52,17 @@ class MainActivity : Activity() {
     private var templateIdx = 0
     private var fontStyle = 0
     private var accent: Int? = null
-    private var logo: Bitmap? = null
+    private data class LogoItem(val bitmap: Bitmap, val name: String,
+        var x: Float, var y: Float, var size: Float, var plate: Boolean = false)
+    private val logos = mutableListOf<LogoItem>()
     private var sig1: Bitmap? = null
     private var sig2: Bitmap? = null
-    private var logoName = ""; private var sig1Name = ""; private var sig2Name = ""
+    private var sig1Name = ""; private var sig2Name = ""
     private var badgeChoice: String? = null
     private var bgImage: Bitmap? = null
     private var bgName = ""
     private var bgOpacity = 0.28f
+    private var bgFocalX = 0.5f; private var bgFocalY = 0.5f; private var bgZoom = 1f
     private var batchRows: List<Map<String, String>> = emptyList()
     private var batchFileName = ""
     private val fields = mutableMapOf<String, EditText>()
@@ -165,7 +168,7 @@ class MainActivity : Activity() {
         setPadding(dp(9), dp(4), dp(9), dp(4))
     }
 
-    // ---- v2.3 button system: one component, WCAG AA contrast pairs ----
+    // ---- v3.0 button system: one component, WCAG AA contrast pairs ----
     // Primary navy/white 16.5:1 · Gold/navy 6.8:1 · Secondary navy/white 16.5:1
     // Tonal #5C4700/goldTint 7.7:1 · Danger red/white 6.6:1 · Disabled #475467/#EAECF0 7.0:1
     private enum class BtnStyle { PRIMARY, GOLD, SECONDARY, TONAL, DANGER, ON_DARK }
@@ -274,18 +277,22 @@ class MainActivity : Activity() {
 
     private fun badgeBitmap(): Bitmap? = badgeBitmapFor(badgeChoice ?: autoBadgeName(templateIdx))
 
+    private fun logoPlacements() = logos.map { LogoPlacement(it.bitmap, it.x, it.y, it.size, it.plate) }
+    private fun bgTransform() = BgTransform(bgFocalX, bgFocalY, bgZoom)
+
     private fun render(d: CertData = data(), w: Int = 1754, h: Int = 1240) =
-        CertRenderer.render(d, Templates.all[templateIdx], logo, sig1, sig2,
-            fontStyle, accent, w, h, badgeBitmap(), bgImage, bgOpacity)
+        CertRenderer.render(d, Templates.all[templateIdx], null, sig1, sig2,
+            fontStyle, accent, w, h, badgeBitmap(), bgImage, bgOpacity,
+            logoPlacements(), bgTransform())
 
     /** Immutable-at-click render inputs, so editing while the system save
      *  picker is open cannot change the file being saved. */
     private fun snapshotRenderer(): (CertData, Int, Int) -> Bitmap {
         val idx = templateIdx; val fs = fontStyle; val acc = accent
-        val lg = logo; val s1 = sig1; val s2 = sig2; val badge = badgeBitmap()
-        val bgImg = bgImage; val bgOp = bgOpacity
-        return { d, w, h -> CertRenderer.render(d, Templates.all[idx], lg, s1, s2,
-            fs, acc, w, h, badge, bgImg, bgOp) }
+        val lg = logoPlacements(); val s1 = sig1; val s2 = sig2; val badge = badgeBitmap()
+        val bgImg = bgImage; val bgOp = bgOpacity; val bgTr = bgTransform()
+        return { d, w, h -> CertRenderer.render(d, Templates.all[idx], null, s1, s2,
+            fs, acc, w, h, badge, bgImg, bgOp, lg, bgTr) }
     }
 
     private fun sampleData() = CertData().apply {
@@ -388,7 +395,7 @@ class MainActivity : Activity() {
                 .apply { gravity = Gravity.CENTER_HORIZONTAL }
         })
         splash.addView(col)
-        splash.addView(tv("v2.3", 12f, faint, true).apply {
+        splash.addView(tv("v3.0", 12f, faint, true).apply {
             gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
                 .apply { setMargins(0, 0, 0, dp(28)) }
@@ -448,7 +455,7 @@ class MainActivity : Activity() {
             setPadding(dp(2), dp(3), 0, 0)
         })
         bar.addView(names)
-        bar.addView(pill("v2.3", goldTint, goldDeep))
+        bar.addView(pill("v3.0", goldTint, goldDeep))
         return bar
     }
 
@@ -656,7 +663,7 @@ class MainActivity : Activity() {
         how.addView(spacer(6))
         listOf(
             Triple("grid", "Choose a template", "Classic, corporate, modern or colour — every design is original."),
-            Triple("edit", "Add names & branding", "Recipient, course, your logo and PNG signatures. Preview updates live."),
+            Triple("edit", "Add names & branding", "Recipient, course, organization logos and PNG signatures. Preview updates live."),
             Triple("download", "Download or batch", "Single PNG/PDF, or hundreds at once from Excel as a ZIP or one PDF.")
         ).forEachIndexed { i, (icon, title, sub) ->
             val row = hRow(Gravity.TOP).apply { setPadding(0, dp(10), 0, dp(2)) }
@@ -682,7 +689,7 @@ class MainActivity : Activity() {
         }
         col.addView(how)
 
-        col.addView(tv("CertificateMitra v2.3 · Original template designs · Your data never leaves this device",
+        col.addView(tv("CertificateMitra v3.0 · Original template designs · Your data never leaves this device",
             11.5f, faint, lineMul = 1.4f).apply {
             gravity = Gravity.CENTER; setPadding(dp(28), dp(14), dp(28), 0)
         })
@@ -1001,7 +1008,7 @@ class MainActivity : Activity() {
             layoutParams = FrameLayout.LayoutParams(-1, dp((previewW / 1.414f).toInt()))
             contentDescription = "editor-preview"
             isClickable = true
-            setOnClickListener { showFullPreview() }
+            setOnTouchListener(previewTouchListener())
         }
         mat.addView(preview)
         val livePill = hRow(Gravity.CENTER).apply {
@@ -1103,8 +1110,8 @@ class MainActivity : Activity() {
         rebuildBadgeRow()
         design.addView(divider())
         design.addView(eyebrow("Background image", muted).apply { setPadding(0, 0, 0, dp(4)) })
-        design.addView(tv("Upload your own background photo or artwork. It fills the whole " +
-            "certificate behind the design — slide the opacity until the text stays perfectly readable.",
+        design.addView(tv("Upload your own background photo or artwork. It fills the whole certificate — " +
+            "drag the preview to position it, pinch to zoom, then set opacity so text stays readable.",
             13f, muted, lineMul = 1.4f))
         bgCol = vCol().apply { setPadding(0, dp(6), 0, 0) }
         design.addView(bgCol)
@@ -1113,8 +1120,8 @@ class MainActivity : Activity() {
 
         // ---- logo & signatures ----
         val uploads = card()
-        sectionHead(uploads, "Step 6", "Logo & signatures",
-            "Logo: any image. Signatures: PNG only — a transparent PNG looks best on the certificate.")
+        sectionHead(uploads, "Step 6", "Logos & signatures",
+            "Add up to 6 organization logos and place each one exactly. Signatures: PNG only — transparent is best.")
         uploadCol = vCol().apply { setPadding(0, dp(6), 0, 0) }
         uploads.addView(uploadCol)
         uploadStatus = tv("", 12.5f, green, true).apply { setPadding(0, dp(10), 0, 0) }
@@ -1146,6 +1153,54 @@ class MainActivity : Activity() {
         barWrap.addView(bar)
         root.addView(barWrap)
         return root
+    }
+
+    /** Drag on preview pans background focal point; pinch zooms it.
+     *  A near-stationary tap still opens the full preview. */
+    private fun previewTouchListener(): View.OnTouchListener {
+        var downX = 0f; var downY = 0f; var lastX = 0f; var lastY = 0f; var moved = 0f
+        val scaleDetector = ScaleGestureDetector(this,
+            object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    if (bgImage == null) return false
+                    bgZoom = (bgZoom * detector.scaleFactor).coerceIn(1f, 3f)
+                    moved += 100f
+                    refreshPreviewDebounced()
+                    return true
+                }
+                override fun onScaleEnd(detector: ScaleGestureDetector) {
+                    rebuildBgControls(); refreshPreview()
+                }
+            })
+        return View.OnTouchListener { v, e ->
+            scaleDetector.onTouchEvent(e)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; moved = 0f
+                    v.parent?.requestDisallowInterceptTouchEvent(bgImage != null)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (bgImage != null && e.pointerCount == 1 && !scaleDetector.isInProgress) {
+                        val dx = e.x - lastX; val dy = e.y - lastY
+                        moved += kotlin.math.abs(dx) + kotlin.math.abs(dy)
+                        if (moved > dp(6)) {
+                            // Dragging photo right reveals left side: focal moves opposite.
+                            bgFocalX = (bgFocalX - dx / maxOf(1, v.width) * 1.6f).coerceIn(0f, 1f)
+                            bgFocalY = (bgFocalY - dy / maxOf(1, v.height) * 1.6f).coerceIn(0f, 1f)
+                            refreshPreviewDebounced()
+                        }
+                    }
+                    lastX = e.x; lastY = e.y
+                }
+                MotionEvent.ACTION_UP -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                    if (moved <= dp(6) && kotlin.math.abs(e.x - downX) <= dp(6)) showFullPreview()
+                    else if (bgImage != null) { rebuildBgControls(); refreshPreview() }
+                }
+                MotionEvent.ACTION_CANCEL -> v.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            true
+        }
     }
 
     private fun showFullPreview() {
@@ -1325,13 +1380,119 @@ class MainActivity : Activity() {
     }
 
     // ---- upload cards with previews ----
+    private fun labelledSlider(label: String, valuePct: Int, desc: String,
+                               enabled: Boolean = true, onChange: (Int) -> Unit): LinearLayout {
+        val wrap = vCol().apply { setPadding(0, dp(8), 0, 0) }
+        val head = hRow()
+        head.addView(tv(label, 13f, navy, true).apply { layoutParams = lp(0, -2, weight = 1f) })
+        val value = pill("$valuePct%", if (enabled) navy else 0xFFEAECF0.toInt(),
+            if (enabled) Color.WHITE else 0xFF475467.toInt())
+        head.addView(value)
+        wrap.addView(head)
+        wrap.addView(SeekBar(this).apply {
+            max = 100; progress = valuePct.coerceIn(0, 100); isEnabled = enabled
+            contentDescription = desc
+            progressTintList = ColorStateList.valueOf(goldDeep)
+            progressBackgroundTintList = ColorStateList.valueOf(0xFFD0D5DD.toInt())
+            thumbTintList = ColorStateList.valueOf(navy)
+            layoutParams = lp(-1, dp(44))
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, v: Int, fromUser: Boolean) {
+                    value.text = "$v%"
+                    if (fromUser) { onChange(v); refreshPreviewDebounced() }
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) { refreshPreview() }
+            })
+        })
+        return wrap
+    }
+
     private fun rebuildUploads() {
         if (!::uploadCol.isInitialized) return
         uploadCol.removeAllViews()
-        uploadCol.addView(uploadCard("image", "Organization logo", "Any image · shown at the top",
-            logo, logoName, 101, "image/*") { logo = null; logoName = "" })
+        // ---- multiple organization logos, each independently placed ----
+        val logoHead = hRow().apply { setPadding(0, dp(10), 0, dp(4)) }
+        val logoTexts = vCol().apply { layoutParams = lp(0, -2, weight = 1f) }
+        logoTexts.addView(tv("Organization logos", 15f, navy, true))
+        logoTexts.addView(tv(
+            if (logos.isEmpty()) "Add one or more logos — partner, sponsor, institute…"
+            else "${logos.size} logo${if (logos.size == 1) "" else "s"} · drag sliders to place each one",
+            12f, muted, lineMul = 1.35f).apply { setPadding(0, dp(3), 0, 0) })
+        logoHead.addView(logoTexts)
+        logoHead.addView(pill("${logos.size}/6", goldTint, goldDeep))
+        uploadCol.addView(logoHead)
+        logos.forEachIndexed { idx, item ->
+            val cardBox = vCol().apply {
+                background = rounded(fieldBg, 14, border)
+                setPadding(dp(12), dp(10), dp(12), dp(12))
+                layoutParams = lp(-1, -2, t = 8)
+            }
+            val row = hRow()
+            val thumbBox = FrameLayout(this).apply {
+                background = rounded(Color.WHITE, 12, border)
+                layoutParams = lp(dp(54), dp(54), r = 11)
+            }
+            thumbBox.addView(ImageView(this).apply {
+                setImageBitmap(item.bitmap); scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                layoutParams = FrameLayout.LayoutParams(-1, -1)
+            })
+            row.addView(thumbBox)
+            val texts = vCol().apply { layoutParams = lp(0, -2, weight = 1f) }
+            texts.addView(tv("Logo ${idx + 1}", 14.5f, navy, true))
+            texts.addView(tv(item.name, 12f, green).apply {
+                setPadding(0, dp(3), 0, 0); maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+            })
+            row.addView(texts)
+            row.addView(appBtn("Remove", null, BtnStyle.DANGER, small = true) {
+                logos.removeAt(idx)
+                uploadStatus.text = "Logo ${idx + 1} removed"
+                rebuildUploads(); refreshPreview()
+            }.apply { minimumWidth = dp(104); layoutParams = lp(dp(104), dp(48)) })
+            cardBox.addView(row)
+            cardBox.addView(labelledSlider("Horizontal position", (item.x * 100).toInt(),
+                "logo-${idx + 1}-x") { v -> item.x = v / 100f })
+            cardBox.addView(labelledSlider("Vertical position", (item.y * 100).toInt(),
+                "logo-${idx + 1}-y") { v -> item.y = v / 100f })
+            cardBox.addView(labelledSlider("Logo size",
+                (((item.size - 0.04f) / 0.41f) * 100).toInt(), "logo-${idx + 1}-size") { v ->
+                item.size = 0.04f + (v / 100f) * 0.41f
+            })
+            val posRow = hRow().apply { setPadding(0, dp(10), 0, 0) }
+            val presets = listOf(
+                "Left" to (0.16f to 0.11f), "Mid" to (0.50f to 0.11f),
+                "Right" to (0.84f to 0.11f), "Base" to (0.50f to 0.88f))
+            presets.forEachIndexed { pi, (label, pos) ->
+                val active = kotlin.math.abs(item.x - pos.first) < 0.01f &&
+                    kotlin.math.abs(item.y - pos.second) < 0.01f
+                posRow.addView(appBtn(label, null,
+                    if (active) BtnStyle.PRIMARY else BtnStyle.SECONDARY, small = true) {
+                    item.x = pos.first; item.y = pos.second
+                    rebuildUploads(); refreshPreview()
+                }.apply {
+                    layoutParams = lp(0, dp(48), weight = 1f,
+                        l = if (pi == 0) 0 else 4, r = if (pi == presets.lastIndex) 0 else 4)
+                })
+            }
+            cardBox.addView(posRow)
+            cardBox.addView(appBtn(
+                if (item.plate) "White plate: ON" else "White plate: OFF", null,
+                if (item.plate) BtnStyle.TONAL else BtnStyle.SECONDARY, small = true) {
+                item.plate = !item.plate
+                rebuildUploads(); refreshPreview()
+            }.apply { layoutParams = lp(-1, dp(48), t = 8) })
+            uploadCol.addView(cardBox)
+        }
+        uploadCol.addView(appBtn(
+            if (logos.isEmpty()) "Add organization logo" else "Add another logo",
+            "upload", BtnStyle.PRIMARY, enabled = logos.size < 6) { pick(101, "image/*") }
+            .apply { layoutParams = lp(-1, dp(54), t = 12) })
+        if (logos.size >= 6) uploadCol.addView(tv("Maximum 6 logos reached.",
+            12f, muted, true).apply { setPadding(0, dp(8), 0, 0) })
         uploadCol.addView(View(this).apply {
-            setBackgroundColor(border); layoutParams = lp(-1, 1, l = 70)
+            setBackgroundColor(border); layoutParams = lp(-1, 1, t = 16, b = 2)
         })
         uploadCol.addView(uploadCard("signature", "Signature 1", "PNG only · transparent is best",
             sig1, sig1Name, 102, "image/png") { sig1 = null; sig1Name = "" })
@@ -1340,10 +1501,11 @@ class MainActivity : Activity() {
         })
         uploadCol.addView(uploadCard("signature", "Signature 2", "PNG only · optional second signatory",
             sig2, sig2Name, 103, "image/png") { sig2 = null; sig2Name = "" })
-        if (logo != null || sig1 != null || sig2 != null || bgImage != null) {
+        if (logos.isNotEmpty() || sig1 != null || sig2 != null || bgImage != null) {
             val clear = appBtn("Remove all images", null, BtnStyle.DANGER, small = true) {
-                logo = null; sig1 = null; sig2 = null; bgImage = null; bgName = ""
-                logoName = ""; sig1Name = ""; sig2Name = ""
+                logos.clear(); sig1 = null; sig2 = null; bgImage = null; bgName = ""
+                sig1Name = ""; sig2Name = ""
+                bgFocalX = 0.5f; bgFocalY = 0.5f; bgZoom = 1f
                 rebuildBgControls()
                 uploadStatus.text = "Images removed"
                 rebuildUploads(); refreshPreview()
@@ -1436,6 +1598,7 @@ class MainActivity : Activity() {
             .apply { minimumWidth = dp(134); layoutParams = lp(dp(134), dp(48)) })
         if (bgImage != null) actions.addView(appBtn("Remove", null, BtnStyle.DANGER, small = true) {
             bgImage = null; bgName = ""
+            bgFocalX = 0.5f; bgFocalY = 0.5f; bgZoom = 1f
             uploadStatus.text = "Background image removed"
             rebuildBgControls(); rebuildUploads(); refreshPreview()
         }.apply { minimumWidth = dp(134); layoutParams = lp(dp(134), dp(48), t = 8) })
@@ -1490,8 +1653,36 @@ class MainActivity : Activity() {
             })
         }
         bgCol.addView(presets)
+        // ---- background position / zoom ----
+        bgCol.addView(eyebrow("Background position", muted).apply { setPadding(0, dp(18), 0, dp(2)) })
+        bgCol.addView(tv("Drag the live preview to pan, pinch to zoom — or use these sliders.",
+            12.5f, muted, lineMul = 1.4f))
+        bgCol.addView(labelledSlider("Horizontal position", (bgFocalX * 100).toInt(),
+            "bg-position-x", enabled = bgImage != null) { v -> bgFocalX = v / 100f })
+        bgCol.addView(labelledSlider("Vertical position", (bgFocalY * 100).toInt(),
+            "bg-position-y", enabled = bgImage != null) { v -> bgFocalY = v / 100f })
+        bgCol.addView(labelledSlider("Background zoom",
+            (((bgZoom - 1f) / 2f) * 100).toInt(), "bg-zoom",
+            enabled = bgImage != null) { v -> bgZoom = 1f + (v / 100f) * 2f })
+        val bgPosRow = hRow().apply { setPadding(0, dp(10), 0, dp(2)) }
+        listOf("Left" to 0, "Centre" to 50, "Right" to 100).forEachIndexed { i, (label, v) ->
+            bgPosRow.addView(appBtn(label, null,
+                if (bgImage != null && (bgFocalX * 100).toInt() == v) BtnStyle.PRIMARY
+                else BtnStyle.SECONDARY, enabled = bgImage != null, small = true) {
+                bgFocalX = v / 100f; rebuildBgControls(); refreshPreview()
+            }.apply {
+                layoutParams = lp(0, dp(48), weight = 1f,
+                    l = if (i == 0) 0 else 4, r = if (i == 2) 0 else 4)
+            })
+        }
+        bgCol.addView(bgPosRow)
+        bgCol.addView(appBtn("Reset background position", null, BtnStyle.SECONDARY,
+            enabled = bgImage != null, small = true) {
+            bgFocalX = 0.5f; bgFocalY = 0.5f; bgZoom = 1f
+            rebuildBgControls(); refreshPreview()
+        }.apply { layoutParams = lp(-1, dp(48), t = 8) })
         if (bgImage == null) bgCol.addView(tv(
-            "Upload an image to enable the opacity slider. 20–35% keeps text readable on most photos.",
+            "Upload an image to enable opacity and position controls. 20–35% keeps text readable on most photos.",
             12f, muted, lineMul = 1.4f).apply { setPadding(0, dp(10), 0, 0) })
     }
 
@@ -1516,7 +1707,7 @@ class MainActivity : Activity() {
         dsTexts.addView(eyebrow("Batch will use", muted))
         batchDesignLabel = tv("", 15f, navy, true).apply { setPadding(0, dp(4), 0, 0) }
         dsTexts.addView(batchDesignLabel)
-        dsTexts.addView(tv("Font, accent, badge, background, logo & signatures from the Editor",
+        dsTexts.addView(tv("Font, accent, badge, background position, logos & signatures from the Editor",
             12f, muted, lineMul = 1.35f).apply { setPadding(0, dp(3), 0, 0) })
         dsRow.addView(dsTexts)
         dsRow.addView(appBtn("Change", "grid", BtnStyle.TONAL, small = true) { showScreen(1) })
@@ -1617,7 +1808,7 @@ class MainActivity : Activity() {
         actionsCard.addView(batchActions)
         col.addView(actionsCard)
 
-        col.addView(tv("CertificateMitra v2.3 · Batch files are processed on this device only",
+        col.addView(tv("CertificateMitra v3.0 · Batch files are processed on this device only",
             11.5f, faint).apply {
             gravity = Gravity.CENTER; setPadding(dp(24), dp(14), dp(24), 0)
         })
@@ -1763,6 +1954,7 @@ class MainActivity : Activity() {
     private fun pick(code: Int, type: String) {
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE); this.type = type
+            if (code == 101) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             if (code == 104) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 "text/csv", "text/comma-separated-values", "*/*"))
@@ -1780,10 +1972,32 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
+        val uri = data?.data ?: data?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri ?: return
         try {
             when (requestCode) {
-                101, 102, 103, 105 -> {
+                101 -> {
+                    val uris = mutableListOf<Uri>()
+                    data?.clipData?.let { clip ->
+                        for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { uris.add(it) }
+                    }
+                    if (uris.isEmpty()) data?.data?.let { uris.add(it) }
+                    val defaults = listOf(0.50f to 0.11f, 0.16f to 0.11f, 0.84f to 0.11f,
+                        0.16f to 0.88f, 0.50f to 0.88f, 0.84f to 0.88f)
+                    var added = 0
+                    for (u in uris) {
+                        if (logos.size >= 6) break
+                        val bytes = contentResolver.openInputStream(u)?.readBytes() ?: continue
+                        val bmp = decodeImage(bytes, 1200) ?: continue
+                        val pos = defaults[logos.size.coerceIn(0, defaults.lastIndex)]
+                        logos.add(LogoItem(bmp, fileName(u), pos.first, pos.second,
+                            if (logos.isEmpty()) 0.16f else 0.13f))
+                        added++
+                    }
+                    if (added == 0) { toast("Could not read logo image"); return }
+                    uploadStatus.text = "$added logo${if (added == 1) "" else "s"} added — place each with its sliders"
+                    rebuildUploads(); refreshPreview()
+                }
+                102, 103, 105 -> {
                     val bytes = contentResolver.openInputStream(uri)!!.readBytes()
                     if (requestCode == 102 || requestCode == 103) {
                         val isPng = bytes.size > 8 && bytes[0] == 0x89.toByte() &&
@@ -1799,7 +2013,6 @@ class MainActivity : Activity() {
                         ?: run { toast("Could not read image"); return }
                     val name = fileName(uri)
                     when (requestCode) {
-                        101 -> { logo = bmp; logoName = name }
                         102 -> { sig1 = bmp; sig1Name = name }
                         103 -> { sig2 = bmp; sig2Name = name }
                         else -> { bgImage = bmp; bgName = name }

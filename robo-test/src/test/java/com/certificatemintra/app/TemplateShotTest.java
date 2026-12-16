@@ -8,10 +8,10 @@ public class TemplateShotTest {
   @Test public void shoot() throws Exception {
     CertData d = new CertData("Institute of Excellence","Certificate of Achievement","Aarav Sharma","Advanced Python Programming","Completed with Distinction","This certificate is proudly presented in recognition of outstanding dedication, successful completion of the program, and exemplary performance throughout the course.","16 December 2026","CM-2026-001","Dr. Priya Sen","Director","","");
     for (int i=0;i<Templates.INSTANCE.getAll().size();i++){
-      String[] badges={"gold","navy","emerald","red","gold","gold","gold","purple","navy","red","gold","gold"};
-      Bitmap badge = android.graphics.BitmapFactory.decodeFile("/home/hatch/workspace/certificatemintra-app/native/assets/badge-"+badges[i]+".png");
+      String[] badges={"gold","navy","emerald","red","gold"};
+      Bitmap badge = android.graphics.BitmapFactory.decodeFile("/home/hatch/workspace/certificatemintra-app/native/assets/badge-"+badges[i%badges.length]+".png");
       Bitmap b = CertRenderer.INSTANCE.render(d, Templates.INSTANCE.getAll().get(i), null, null, null, 0, null, 1754, 1240, badge);
-      File f = new File("/home/hatch/workspace/certificatemintra-app/qa/templates-v2/template-"+(i+1)+"-"+Templates.INSTANCE.getAll().get(i).getName().replace(' ','-')+".png");
+      File f = new File("/home/hatch/workspace/certificatemintra-app/qa/templates-v3/template-"+(i+1)+"-"+Templates.INSTANCE.getAll().get(i).getName().replace(' ','-')+".png");
       try(FileOutputStream o=new FileOutputStream(f)){ b.compress(Bitmap.CompressFormat.PNG,100,o); }
       System.out.println(f.getName()+" "+f.length());
     }
@@ -118,7 +118,7 @@ public class TemplateShotTest {
     // (no circular mask, no opaque full-page overlay hiding the photo).
     Bitmap solid=Bitmap.createBitmap(400,300,Bitmap.Config.ARGB_8888);
     new android.graphics.Canvas(solid).drawColor(0xFF00AA55);
-    for(int ti=0;ti<12;ti++){
+    for(int ti=0;ti<Templates.INSTANCE.getAll().size();ti++){
       Bitmap none=CertRenderer.INSTANCE.render(d,Templates.INSTANCE.getAll().get(ti),null,null,null,0,null,876,620,null,null,0f);
       Bitmap full=CertRenderer.INSTANCE.render(d,Templates.INSTANCE.getAll().get(ti),null,null,null,0,null,876,620,null,solid,1f);
       int[][] corners={{6,6},{869,6},{6,613},{869,613}};
@@ -128,11 +128,33 @@ public class TemplateShotTest {
            && Math.abs(android.graphics.Color.red(a)-android.graphics.Color.red(b))<25)
           throw new AssertionError("bg not visible at corner template "+ti+" "+pt[0]+","+pt[1]);
       }
-      File bf=new File("/home/hatch/workspace/certificatemintra-app/qa/bg-v23/all-template-"+(ti+1)+"-bg100.png");
+      File bf=new File("/home/hatch/workspace/certificatemintra-app/qa/bg-v30/all-template-"+(ti+1)+"-bg100.png");
       bf.getParentFile().mkdirs();
       try(FileOutputStream o=new FileOutputStream(bf)){full.compress(Bitmap.CompressFormat.PNG,100,o);}
     }
     System.out.println("all-template rectangular bg corners PASS");
+    if(Templates.INSTANCE.getAll().size()<40) throw new AssertionError("template count <40");
+    // v3 background framing: focal + zoom crop must move and shrink.
+    android.graphics.Rect centre=CertRenderer.INSTANCE.coverSourceRect(1600,700,1754,1240,new BgTransform(0.5f,0.5f,1f));
+    android.graphics.Rect leftZoom=CertRenderer.INSTANCE.coverSourceRect(1600,700,1754,1240,new BgTransform(0f,0f,2f));
+    android.graphics.Rect rightZoom=CertRenderer.INSTANCE.coverSourceRect(1600,700,1754,1240,new BgTransform(1f,1f,2f));
+    if(leftZoom.left!=0||rightZoom.right!=1600||leftZoom.width()>=centre.width()||leftZoom.height()>=centre.height())
+      throw new AssertionError("bg focal/zoom crop wrong "+centre+" "+leftZoom+" "+rightZoom);
+    // v3 multiple logos at user positions/sizes (red left, blue right).
+    Bitmap redLogo=Bitmap.createBitmap(200,100,Bitmap.Config.ARGB_8888); new android.graphics.Canvas(redLogo).drawColor(0xFFFF0000);
+    Bitmap blueLogo=Bitmap.createBitmap(100,100,Bitmap.Config.ARGB_8888); new android.graphics.Canvas(blueLogo).drawColor(0xFF0000FF);
+    java.util.List<LogoPlacement> logos=java.util.Arrays.asList(
+      new LogoPlacement(redLogo,0.16f,0.11f,0.14f,false),
+      new LogoPlacement(blueLogo,0.84f,0.11f,0.10f,true));
+    Bitmap multi=CertRenderer.INSTANCE.render(d,Templates.INSTANCE.getAll().get(0),null,null,null,0,null,1754,1240,null,null,0f,logos,new BgTransform());
+    int lp=multi.getPixel((int)(1754*0.16),(int)(1240*0.11));
+    int rp=multi.getPixel((int)(1754*0.84),(int)(1240*0.11));
+    if(android.graphics.Color.red(lp)<200||android.graphics.Color.blue(rp)<200)
+      throw new AssertionError("multi-logo placement wrong "+Integer.toHexString(lp)+" "+Integer.toHexString(rp));
+    File mf=new File("/home/hatch/workspace/certificatemintra-app/qa/templates-v3/multi-logo-bg-position.png");
+    mf.getParentFile().mkdirs();
+    try(FileOutputStream o=new FileOutputStream(mf)){ CertRenderer.INSTANCE.render(d,Templates.INSTANCE.getAll().get(13),null,null,null,0,null,1754,1240,null,bgImg,0.30f,logos,new BgTransform(0.15f,0.85f,1.8f)).compress(Bitmap.CompressFormat.PNG,100,o); }
+    System.out.println("v3 bg focal/zoom + multi-logo placement PASS");
     // Long text, empty optionals, logo + two signatures, every font style.
     Bitmap logo=android.graphics.BitmapFactory.decodeFile("/home/hatch/workspace/certificatemintra-app/native/assets/badge-gold.png");
     CertData hard=new CertData("International Institute of Advanced Professional Excellence and Innovation",

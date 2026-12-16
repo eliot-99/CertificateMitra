@@ -6,11 +6,15 @@ Professional certificate generator for organizations — Android, native Kotlin.
 - Premium v2 UI: Home / Templates / Editor / Batch bottom navigation, template gallery with search + categories
 - Single certificate: PNG / PDF download
 - Batch from Excel (.xlsx) / CSV: ZIP of PNGs or multi-page PDF
-- Organization logo upload; signatory signatures PNG-only (validated)
-- Custom background image upload with opacity slider (preview/PNG/PDF/batch)
+- Up to six organization logos, each with position/size/white-plate controls; signatory signatures PNG-only (validated)
+- Custom background image with drag-pan, pinch-zoom, focal position, zoom and opacity controls (preview/PNG/PDF/batch)
 - Editable organization, title, recipient, course, achievement, body, date, certificate ID, signatories, font, accent colour
 - Demo batch Excel/CSV included in app and website
 - On-device only, no account
+
+## v3.0 templates and placement controls
+
+40 structurally distinct original templates, multiple organization logos with per-logo placement/size, and background pan/zoom framing.
 
 ## v2.3 full-test fixes
 - Background image is a rectangular full-width/full-height cover on every template (no circular mask); large decorative fills turn translucent over it.
@@ -24,6 +28,6 @@ Professional certificate generator for organizations — Android, native Kotlin.
 
 ## Build
 `bash native/build.sh` (manual aapt2 + Kotlin + d8 toolchain, no Gradle)
-`bash robo-test/run.sh` renders all 12 templates and tests Excel/CSV parsing (including Excel BOM CSV and real Excel date cells).
+`bash robo-test/run.sh` renders all 40 templates and tests Excel/CSV parsing (including Excel BOM CSV and real Excel date cells).
 
-Version: 2.3
+Version: 3.0
