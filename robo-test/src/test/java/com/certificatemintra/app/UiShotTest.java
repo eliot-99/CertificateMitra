@@ -119,7 +119,7 @@ public class UiShotTest {
     Canvas bc2 = new Canvas(bgImg);
     android.graphics.Paint bp2 = new android.graphics.Paint();
     bp2.setShader(new android.graphics.LinearGradient(0,0,900,640,0xFF0E7C86,0xFFF59E0B,android.graphics.Shader.TileMode.CLAMP));
-    bc2.drawRect(0,0,900,640,bp2); bp2.setShader(null); bp2.setColor(0xFFFFFFFF); bc2.drawCircle(730,130,105,bp2);
+    bc2.drawRect(0,0,900,640,bp2); bp2.setShader(null); bp2.setColor(0xFFFFFFFF); bc2.drawRect(0,0,900,80,bp2); bp2.setColor(0xFF111827); bc2.drawRect(0,560,900,640,bp2); // rectangular bands, no circle
     Field fbg = MainActivity.class.getDeclaredField("bgImage"); fbg.setAccessible(true); fbg.set(a, bgImg);
     Field fbn = MainActivity.class.getDeclaredField("bgName"); fbn.setAccessible(true); fbn.set(a, "campus-photo.jpg");
     Field fbo = MainActivity.class.getDeclaredField("bgOpacity"); fbo.setAccessible(true); fbo.setFloat(a, 0.35f);
