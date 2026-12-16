@@ -65,6 +65,10 @@ private class Ctx(
     val w: Int, val h: Int, val bgImage: Bitmap? = null, val bgOpacity: Float = 0f
 ) {
     val W = w.toFloat(); val H = h.toFloat()
+    val hasBg = bgImage != null && bgOpacity > 0f
+    /** Large decorative fills become translucent over a user background so
+     *  the rectangular full-cover photo remains visible edge to edge. */
+    val decorAlpha = if (hasBg) 170 else 255
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
     val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
@@ -456,8 +460,8 @@ object CertRenderer {
         r.rosette(bx1 - band * 0.36f, by0 + band / 2, band * 0.8f, r.accent, t.primary)
         r.rosette(bx0 + band * 0.36f, by1 - band / 2, band * 0.8f, r.accent, t.primary)
         r.rosette(bx1 - band * 0.36f, by1 - band / 2, band * 0.8f, r.accent, t.primary)
-        // watermark monogram
-        r.txt((r.d.org.firstOrNull() ?: 'C').toString().uppercase(), W / 2, H * 0.655f, H * 0.44f,
+        // watermark monogram (never over a user background photo)
+        if (!r.hasBg) r.txt((r.d.org.firstOrNull() ?: 'C').toString().uppercase(), W / 2, H * 0.655f, H * 0.44f,
             r.accent, r.serifB, a = 20)
         val hasLogo = r.logoAt(W / 2, H * 0.128f, W * 0.20f, H * 0.082f)
         r.stack(W / 2, if (hasLogo) H * 0.212f else H * 0.152f, W * 0.82f, t.primary, t.text,
@@ -477,7 +481,7 @@ object CertRenderer {
     private fun royalNavy(r: Ctx) {
         val (W, H, t) = Triple(r.W, r.H, r.t)
         val side = W * 0.235f
-        r.rect(0f, 0f, side, H, t.primary)
+        r.rect(0f, 0f, side, H, t.primary, r.decorAlpha)
         r.rect(side, 0f, side + W * 0.004f, H, r.accent)
         r.rect(side + W * 0.009f, 0f, side + W * 0.0105f, H, r.accent, 140)
         // sidebar ornament column
@@ -570,7 +574,7 @@ object CertRenderer {
         r.stroke(r.accent, H * 0.0022f); r.c.drawRect(W * 0.046f, H * 0.060f, W * 0.954f, H * 0.940f, r.p)
         r.stroke(t.primary, H * 0.0014f, 170); r.c.drawRect(W * 0.053f, H * 0.069f, W * 0.947f, H * 0.931f, r.p)
         for ((fx, fy) in listOf(0.032f to 0.042f, 0.968f to 0.042f, 0.032f to 0.958f, 0.968f to 0.958f)) {
-            r.fill(t.bg); r.c.drawRect(W * fx - H * 0.016f, H * fy - H * 0.016f, W * fx + H * 0.016f, H * fy + H * 0.016f, r.p)
+            if (!r.hasBg) { r.fill(t.bg); r.c.drawRect(W * fx - H * 0.016f, H * fy - H * 0.016f, W * fx + H * 0.016f, H * fy + H * 0.016f, r.p) }
             r.diamond(W * fx, H * fy, H * 0.013f, r.accent)
         }
         val hasLogo = r.logoAt(W / 2, H * 0.122f, W * 0.17f, H * 0.072f)
@@ -674,11 +678,11 @@ object CertRenderer {
     private fun corporate(r: Ctx) {
         val (W, H, t) = Triple(r.W, r.H, r.t)
         // top-right diagonal block + amber stripe
-        r.poly(listOf(W * 0.60f to 0f, W to 0f, W to H * 0.40f, W * 0.815f to H * 0.155f), t.primary)
+        r.poly(listOf(W * 0.60f to 0f, W to 0f, W to H * 0.40f, W * 0.815f to H * 0.155f), t.primary, r.decorAlpha)
         r.poly(listOf(W * 0.575f to 0f, W * 0.60f to 0f, W * 0.815f to H * 0.155f, W * 0.79f to H * 0.155f), r.accent)
         r.poly(listOf(W * 0.79f to H * 0.155f, W * 0.815f to H * 0.155f, W to H * 0.40f, W to H * 0.435f), r.accent, 120)
         // bottom-left diagonal band
-        r.poly(listOf(0f to H * 0.905f, W * 0.30f to H, 0f to H), t.primary)
+        r.poly(listOf(0f to H * 0.905f, W * 0.30f to H, 0f to H), t.primary, r.decorAlpha)
         r.poly(listOf(0f to H * 0.875f, W * 0.315f to H, W * 0.30f to H, 0f to H * 0.905f), r.accent)
         // bottom-right corner triangle behind seal
         r.poly(listOf(W to H * 0.78f, W to H, W * 0.845f to H), t.primary, 14)
@@ -726,7 +730,7 @@ object CertRenderer {
         r.p.shader = RadialGradient(W / 2, H / 2, W * 0.72f,
             intArrayOf(r.mix(t.bg, Color.WHITE, 0.35f), t.bg, r.mix(t.bg, 0xFF8A6A34.toInt(), 0.45f)),
             floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP)
-        if (r.bgImage != null) r.p.alpha = 178
+        if (r.hasBg) r.p.alpha = 150
         r.c.drawRect(0f, 0f, W, H, r.p); r.p.shader = null; r.p.alpha = 255
         r.stroke(t.primary, H * 0.0045f); r.c.drawRect(W * 0.038f, H * 0.050f, W * 0.962f, H * 0.950f, r.p)
         r.stroke(r.accent, H * 0.0018f); r.c.drawRect(W * 0.050f, H * 0.066f, W * 0.950f, H * 0.934f, r.p)
@@ -763,7 +767,7 @@ object CertRenderer {
         r.p.shader = LinearGradient(0f, 0f, W, H,
             intArrayOf(0xFF2A0A4A.toInt(), 0xFF1B0733.toInt(), 0xFF12042A.toInt()),
             floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-        if (r.bgImage != null) r.p.alpha = 178
+        if (r.hasBg) r.p.alpha = 150
         r.c.drawRect(0f, 0f, W, H, r.p); r.p.shader = null; r.p.alpha = 255
         // concentric rings, top-right + bottom-left (flat strokes)
         for ((cx, cy) in listOf(W * 1.02f to -H * 0.06f, -W * 0.02f to H * 1.06f)) {
@@ -810,7 +814,7 @@ object CertRenderer {
                 val y = baseY + sin(f * PI * 3.2 + phase).toFloat() * amp
                 path.lineTo(W * f, y)
             }
-            path.lineTo(W, H); path.close(); r.fill(color, a); r.c.drawPath(path, r.p)
+            path.lineTo(W, H); path.close(); r.fill(color, minOf(a, r.decorAlpha)); r.c.drawPath(path, r.p)
         }
         val deep = if (r.accentOverridden) r.mix(r.accent, Color.BLACK, 0.35f) else t.primary
         wave(H * 0.878f, H * 0.020f, 0.6, r.mix(r.accent, Color.WHITE, 0.45f), 200)
@@ -835,7 +839,7 @@ object CertRenderer {
         else listOf(0xFF6D28D9.toInt(), 0xFFDB2777.toInt(), 0xFFF97316.toInt(), 0xFFFBBF24.toInt())
         val radii = listOf(0.400f, 0.345f, 0.290f, 0.235f)
         for (i in bands.indices) {
-            r.fill(bands[i])
+            r.fill(bands[i], r.decorAlpha)
             val rad = H * radii[i]
             r.c.drawArc(RectF(cx - rad, -rad, cx + rad, rad), 0f, 180f, true, r.p)
         }
@@ -872,7 +876,8 @@ object CertRenderer {
         r.p.shader = RadialGradient(W / 2, H * 0.42f, W * 0.68f,
             intArrayOf(0xFF1C1A14.toInt(), t.bg, 0xFF050506.toInt()),
             floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
-        r.c.drawRect(0f, 0f, W, H, r.p); r.p.shader = null
+        if (r.hasBg) r.p.alpha = 170
+        r.c.drawRect(0f, 0f, W, H, r.p); r.p.shader = null; r.p.alpha = 255
         r.stroke(r.accent, H * 0.0026f); r.c.drawRect(W * 0.040f, H * 0.054f, W * 0.960f, H * 0.946f, r.p)
         r.stroke(r.accent, H * 0.0012f, 150); r.c.drawRect(W * 0.049f, H * 0.066f, W * 0.951f, H * 0.934f, r.p)
         // corner L ornaments
@@ -891,7 +896,7 @@ object CertRenderer {
         r.footer3(W * 0.22f, W * 0.50f, W * 0.78f, H * 0.848f, W * 0.085f, t.text, r.accent,
             H * 0.812f, H * 0.054f, r.accent, 0xFF6E5510.toInt(), 0xFF1A1405.toInt(),
             ribbon = 0xFF2A2108.toInt(), plate = 0xFFF7F0DC.toInt())
-        r.certId(W * 0.075f, H * 0.920f, r.accent, Paint.Align.LEFT, a = 210)
+        r.certId(W * 0.075f, H * 0.105f, r.accent, Paint.Align.LEFT, a = 210)
     }
 
     // ---------------------------------------------------------------- 11
@@ -901,7 +906,7 @@ object CertRenderer {
         r.stroke(t.primary, H * 0.007f); r.c.drawRect(W * 0.034f, H * 0.046f, W * 0.966f, H * 0.954f, r.p)
         r.stroke(r.accent, H * 0.0020f); r.c.drawRect(W * 0.046f, H * 0.062f, W * 0.954f, H * 0.938f, r.p)
         for ((fx, fy) in listOf(0.034f to 0.046f, 0.966f to 0.046f, 0.034f to 0.954f, 0.966f to 0.954f)) {
-            r.fill(t.bg); r.c.drawRect(W * fx - H * 0.015f, H * fy - H * 0.015f, W * fx + H * 0.015f, H * fy + H * 0.015f, r.p)
+            if (!r.hasBg) { r.fill(t.bg); r.c.drawRect(W * fx - H * 0.015f, H * fy - H * 0.015f, W * fx + H * 0.015f, H * fy + H * 0.015f, r.p) }
             r.fill(t.primary); r.c.drawRect(W * fx - H * 0.010f, H * fy - H * 0.010f, W * fx + H * 0.010f, H * fy + H * 0.010f, r.p)
             r.diamond(W * fx, H * fy, H * 0.006f, r.accent)
         }

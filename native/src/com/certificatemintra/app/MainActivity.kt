@@ -17,12 +17,13 @@ import android.text.InputType
 import android.view.*
 import android.widget.*
 import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 
 /**
- * CertificateMitra v2.2 — premium programmatic UI (no Compose).
+ * CertificateMitra v2.3 — premium programmatic UI (no Compose).
  * Four screens behind a bottom navigation bar: Home / Templates / Editor / Batch.
  * All v1 behaviour is preserved: fields, PNG-only signatures, logo, single
  * PNG/PDF download, Excel/CSV batch (demo + upload + ZIP/PDF), badge, font, accent.
@@ -62,7 +63,7 @@ class MainActivity : Activity() {
     private var batchRows: List<Map<String, String>> = emptyList()
     private var batchFileName = ""
     private val fields = mutableMapOf<String, EditText>()
-    private var pendingSave: (() -> ByteArray)? = null
+    private var pendingSave: ((OutputStream) -> Unit)? = null
     private var screen = 0
     private var searchQuery = ""
     private var categoryFilter = "All"
@@ -164,7 +165,7 @@ class MainActivity : Activity() {
         setPadding(dp(9), dp(4), dp(9), dp(4))
     }
 
-    // ---- v2.2 button system: one component, WCAG AA contrast pairs ----
+    // ---- v2.3 button system: one component, WCAG AA contrast pairs ----
     // Primary navy/white 16.5:1 · Gold/navy 6.8:1 · Secondary navy/white 16.5:1
     // Tonal #5C4700/goldTint 7.7:1 · Danger red/white 6.6:1 · Disabled #475467/#EAECF0 7.0:1
     private enum class BtnStyle { PRIMARY, GOLD, SECONDARY, TONAL, DANGER, ON_DARK }
@@ -277,6 +278,16 @@ class MainActivity : Activity() {
         CertRenderer.render(d, Templates.all[templateIdx], logo, sig1, sig2,
             fontStyle, accent, w, h, badgeBitmap(), bgImage, bgOpacity)
 
+    /** Immutable-at-click render inputs, so editing while the system save
+     *  picker is open cannot change the file being saved. */
+    private fun snapshotRenderer(): (CertData, Int, Int) -> Bitmap {
+        val idx = templateIdx; val fs = fontStyle; val acc = accent
+        val lg = logo; val s1 = sig1; val s2 = sig2; val badge = badgeBitmap()
+        val bgImg = bgImage; val bgOp = bgOpacity
+        return { d, w, h -> CertRenderer.render(d, Templates.all[idx], lg, s1, s2,
+            fs, acc, w, h, badge, bgImg, bgOp) }
+    }
+
     private fun sampleData() = CertData().apply {
         org = "Institute of Excellence"; recipient = "Aarav Sharma"
         course = "Advanced Python Programming"; achievement = "Completed with Distinction"
@@ -377,7 +388,7 @@ class MainActivity : Activity() {
                 .apply { gravity = Gravity.CENTER_HORIZONTAL }
         })
         splash.addView(col)
-        splash.addView(tv("v2.2", 12f, faint, true).apply {
+        splash.addView(tv("v2.3", 12f, faint, true).apply {
             gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
                 .apply { setMargins(0, 0, 0, dp(28)) }
@@ -437,7 +448,7 @@ class MainActivity : Activity() {
             setPadding(dp(2), dp(3), 0, 0)
         })
         bar.addView(names)
-        bar.addView(pill("v2.2", goldTint, goldDeep))
+        bar.addView(pill("v2.3", goldTint, goldDeep))
         return bar
     }
 
@@ -671,7 +682,7 @@ class MainActivity : Activity() {
         }
         col.addView(how)
 
-        col.addView(tv("CertificateMitra v2.2 · Original template designs · Your data never leaves this device",
+        col.addView(tv("CertificateMitra v2.3 · Original template designs · Your data never leaves this device",
             11.5f, faint, lineMul = 1.4f).apply {
             gravity = Gravity.CENTER; setPadding(dp(28), dp(14), dp(28), 0)
         })
@@ -1121,11 +1132,15 @@ class MainActivity : Activity() {
         })
         val bar = hRow().apply { setPadding(dp(16), dp(10), dp(16), dp(12)) }
         bar.addView(ghostBtn("PNG", "download") {
-            saveFile("${safe(data().recipient)}-certificate.png", "image/png") { pngBytes(render()) }
+            val d = data(); val snap = snapshotRenderer()
+            saveFile("${safe(d.recipient)}-certificate.png", "image/png") { out ->
+                val bmp = snap(d, 1754, 1240); bmp.compress(Bitmap.CompressFormat.PNG, 100, out); bmp.recycle()
+            }
         }.apply { layoutParams = lp(0, dp(54), weight = 1f, r = 6) })
         bar.addView(primaryBtn("Download PDF", "download", goldBtn = true) {
-            saveFile("${safe(data().recipient)}-certificate.pdf", "application/pdf") {
-                pdfBytes(listOf(render()))
+            val d = data(); val snap = snapshotRenderer()
+            saveFile("${safe(d.recipient)}-certificate.pdf", "application/pdf") { out ->
+                writePdf(out, listOf(d), snap)
             }
         }.apply { layoutParams = lp(0, dp(54), weight = 1.4f, l = 6) })
         barWrap.addView(bar)
@@ -1144,8 +1159,9 @@ class MainActivity : Activity() {
             .setTitle("${Templates.all[templateIdx].name} — full preview")
             .setView(iv)
             .setPositiveButton("Download PDF") { _, _ ->
-                saveFile("${safe(data().recipient)}-certificate.pdf", "application/pdf") {
-                    pdfBytes(listOf(render()))
+                val d = data(); val snap = snapshotRenderer()
+                saveFile("${safe(d.recipient)}-certificate.pdf", "application/pdf") { out ->
+                    writePdf(out, listOf(d), snap)
                 }
             }
             .setNegativeButton("Close", null)
@@ -1601,7 +1617,7 @@ class MainActivity : Activity() {
         actionsCard.addView(batchActions)
         col.addView(actionsCard)
 
-        col.addView(tv("CertificateMitra v2.2 · Batch files are processed on this device only",
+        col.addView(tv("CertificateMitra v2.3 · Batch files are processed on this device only",
             11.5f, faint).apply {
             gravity = Gravity.CENTER; setPadding(dp(24), dp(14), dp(24), 0)
         })
@@ -1775,15 +1791,12 @@ class MainActivity : Activity() {
                             bytes[3] == 'G'.code.toByte()
                         if (!isPng) { toast("Signature must be a PNG file only"); return }
                     }
-                    var bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    // Decode downsampled (never full camera resolution) and
+                    // honour EXIF rotation, so phone photos are not sideways
+                    // and large uploads cannot OOM the app.
+                    val maxDim = if (requestCode == 105) 1920 else 1200
+                    val bmp = decodeImage(bytes, maxDim)
                         ?: run { toast("Could not read image"); return }
-                    // cap background size so batch rendering stays memory-light
-                    if (requestCode == 105 && maxOf(bmp.width, bmp.height) > 1920) {
-                        val sc = 1920f / maxOf(bmp.width, bmp.height)
-                        bmp = Bitmap.createScaledBitmap(bmp,
-                            (bmp.width * sc).toInt().coerceAtLeast(1),
-                            (bmp.height * sc).toInt().coerceAtLeast(1), true)
-                    }
                     val name = fileName(uri)
                     when (requestCode) {
                         101 -> { logo = bmp; logoName = name }
@@ -1807,7 +1820,7 @@ class MainActivity : Activity() {
                     val producer = pendingSave ?: return; pendingSave = null
                     Thread {
                         try {
-                            contentResolver.openOutputStream(uri)!!.use { it.write(producer()) }
+                            contentResolver.openOutputStream(uri)!!.use { producer(it) }
                             runOnUiThread { toast("Saved successfully") }
                         } catch (e: Exception) {
                             runOnUiThread { toast("Save failed: ${e.message}") }
@@ -1820,7 +1833,7 @@ class MainActivity : Activity() {
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
-    private fun saveFile(name: String, mime: String, producer: () -> ByteArray) {
+    private fun saveFile(name: String, mime: String, producer: (OutputStream) -> Unit) {
         pendingSave = producer
         startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE); type = mime
@@ -1829,24 +1842,52 @@ class MainActivity : Activity() {
     }
 
     private fun saveAsset(name: String, mime: String) =
-        saveFile(name, mime) { assets.open(name).readBytes() }
+        saveFile(name, mime) { out -> assets.open(name).use { it.copyTo(out) } }
 
-    private fun pngBytes(bmp: Bitmap): ByteArray {
-        val o = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.PNG, 100, o)
-        return o.toByteArray()
+    private fun decodeImage(bytes: ByteArray, maxDim: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxDim) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        var bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+        if (maxOf(bmp.width, bmp.height) > maxDim) {
+            val sc = maxDim.toFloat() / maxOf(bmp.width, bmp.height)
+            bmp = Bitmap.createScaledBitmap(bmp,
+                (bmp.width * sc).toInt().coerceAtLeast(1),
+                (bmp.height * sc).toInt().coerceAtLeast(1), true)
+        }
+        return try {
+            val exif = android.media.ExifInterface(java.io.ByteArrayInputStream(bytes))
+            val degrees = when (exif.getAttributeInt(
+                android.media.ExifInterface.TAG_ORIENTATION,
+                android.media.ExifInterface.ORIENTATION_NORMAL)) {
+                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+            if (degrees == 0f) bmp else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height,
+                Matrix().apply { postRotate(degrees) }, true)
+        } catch (e: Exception) { bmp }
     }
 
-    private fun pdfBytes(bitmaps: List<Bitmap>): ByteArray {
+    /** Streams one rendered page at a time; batch PDF never holds every
+     *  certificate bitmap (or the whole PDF) in memory. */
+    private fun writePdf(out: OutputStream, items: List<CertData>,
+                         snap: (CertData, Int, Int) -> Bitmap) {
         val doc = PdfDocument()
-        bitmaps.forEachIndexed { i, bmp ->
-            val page = doc.startPage(PdfDocument.PageInfo.Builder(842, 595, i + 1).create())
-            page.canvas.drawBitmap(bmp, null, RectF(0f, 0f, 842f, 595f),
-                Paint(Paint.FILTER_BITMAP_FLAG))
-            doc.finishPage(page)
-        }
-        val o = ByteArrayOutputStream(); doc.writeTo(o); doc.close()
-        return o.toByteArray()
+        try {
+            items.forEachIndexed { i, d ->
+                val bmp = snap(d, 1754, 1240)
+                val page = doc.startPage(PdfDocument.PageInfo.Builder(842, 595, i + 1).create())
+                page.canvas.drawBitmap(bmp, null, RectF(0f, 0f, 842f, 595f),
+                    Paint(Paint.FILTER_BITMAP_FLAG))
+                doc.finishPage(page); bmp.recycle()
+            }
+            doc.writeTo(out)
+        } finally { doc.close() }
     }
 
     private fun batchData(row: Map<String, String>): CertData {
@@ -1863,25 +1904,27 @@ class MainActivity : Activity() {
 
     private fun batchZip() {
         if (batchRows.isEmpty()) { toast("Upload an Excel/CSV file first"); return }
-        saveFile("CertificateMitra-batch.zip", "application/zip") {
-            val o = ByteArrayOutputStream(); val zip = ZipOutputStream(o)
+        val items = batchRows.map { batchData(it) }; val snap = snapshotRenderer()
+        saveFile("CertificateMitra-batch.zip", "application/zip") { out ->
+            val zip = ZipOutputStream(out)
             val used = mutableSetOf<String>()
-            batchRows.forEachIndexed { i, row ->
-                val d = batchData(row)
+            items.forEachIndexed { i, d ->
                 var name = "${safe(d.certId)}-${safe(d.recipient)}.png"
                 if (!used.add(name)) name = "${i + 1}-$name"
                 zip.putNextEntry(ZipEntry(name))
-                zip.write(pngBytes(render(d)))
+                val bmp = snap(d, 1754, 1240)
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, zip); bmp.recycle()
                 zip.closeEntry()
             }
-            zip.close(); o.toByteArray()
+            zip.finish(); zip.flush()
         }
     }
 
     private fun batchPdf() {
         if (batchRows.isEmpty()) { toast("Upload an Excel/CSV file first"); return }
-        saveFile("CertificateMitra-batch.pdf", "application/pdf") {
-            pdfBytes(batchRows.map { render(batchData(it)) })
+        val items = batchRows.map { batchData(it) }; val snap = snapshotRenderer()
+        saveFile("CertificateMitra-batch.pdf", "application/pdf") { out ->
+            writePdf(out, items, snap)
         }
     }
 }

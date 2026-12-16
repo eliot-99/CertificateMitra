@@ -11,25 +11,75 @@ object BatchParser {
 
     fun parse(input: InputStream, fileName: String): List<Map<String, String>> {
         val bytes = input.readBytes()
-        val rows = if (fileName.lowercase().endsWith(".xlsx") || (bytes.size > 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()))
-            parseXlsx(bytes) else parseCsv(String(bytes, Charsets.UTF_8))
+        if (bytes.isEmpty()) throw IllegalArgumentException("File is empty")
+        val rows = if (fileName.lowercase().endsWith(".xlsx") ||
+            (bytes.size > 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()))
+            parseXlsx(bytes) else parseCsv(decodeCsv(bytes))
         if (rows.isEmpty()) throw IllegalArgumentException("File is empty")
-        val header = rows.first().map { it.trim().lowercase().replace(" ", "_") }
-        if (!header.contains("name")) throw IllegalArgumentException("Missing required column: name. Headers found: ${header.joinToString()}")
-        return rows.drop(1).filter { r -> r.any { it.isNotBlank() } }.map { r ->
-            header.mapIndexed { i, h -> h to (r.getOrNull(i)?.trim() ?: "") }.toMap()
-        }.filter { !it["name"].isNullOrBlank() }
+        // Excel exports may carry a BOM, title rows above the header, or
+        // friendly header spellings. Find the real header row first.
+        val headerIndex = rows.take(10).indexOfFirst { row ->
+            row.any { normalizeHeader(it) == "name" }
+        }
+        if (headerIndex < 0) throw IllegalArgumentException(
+            "Missing required column: name. Headers found: " +
+            rows.firstOrNull().orEmpty().joinToString())
+        val header = rows[headerIndex].map { normalizeHeader(it) }
+        val out = rows.drop(headerIndex + 1)
+            .filter { r -> r.any { it.isNotBlank() } }
+            .map { r ->
+                val m = linkedMapOf<String, String>()
+                header.forEachIndexed { i, h ->
+                    if (h.isNotBlank() && !m.containsKey(h))
+                        m[h] = r.getOrNull(i)?.trim().orEmpty()
+                }
+                m
+            }
+            .filter { !it["name"].isNullOrBlank() }
+        if (out.isEmpty()) throw IllegalArgumentException("No data rows found below the header")
+        return out
+    }
+
+    private fun normalizeHeader(raw: String): String {
+        val h = raw.replace("\uFEFF", "").trim().lowercase()
+            .replace(Regex("[\\s-]+"), "_").replace(Regex("_+"), "_").trim('_')
+        return when (h) {
+            "full_name", "recipient", "recipient_name", "student", "student_name",
+            "participant", "participant_name", "candidate", "candidate_name" -> "name"
+            "certificateid", "certificate_no", "certificate_number", "cert_id", "id" -> "certificate_id"
+            "signatory", "signer", "signer_name" -> "signatory_name"
+            "signatory_designation", "signer_title" -> "signatory_title"
+            "program", "programme", "course_name" -> "course"
+            "issue_date", "date_of_issue" -> "date"
+            else -> h
+        }
+    }
+
+    private fun decodeCsv(bytes: ByteArray): String = when {
+        bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ->
+            String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+        bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() ->
+            String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+        bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() &&
+            bytes[2] == 0xBF.toByte() ->
+            String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+        else -> String(bytes, Charsets.UTF_8)
     }
 
     fun parseCsv(text: String): List<List<String>> {
+        val clean = text.replace("\uFEFF", "")
+        // Excel in many locales exports semicolon CSV; tabs also occur.
+        val firstLine = clean.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+        val delimiter = listOf(',', ';', '\t')
+            .maxByOrNull { d -> firstLine.count { it == d } } ?: ','
         val rows = mutableListOf<List<String>>(); var row = mutableListOf<String>(); var cell = StringBuilder(); var quoted = false; var i = 0
-        val s = text.replace("\r\n", "\n").replace('\r', '\n')
+        val s = clean.replace("\r\n", "\n").replace('\r', '\n')
         while (i < s.length) {
             val ch = s[i]
             when {
                 quoted && ch == '"' && i + 1 < s.length && s[i + 1] == '"' -> { cell.append('"'); i++ }
                 ch == '"' -> quoted = !quoted
-                !quoted && ch == ',' -> { row.add(cell.toString()); cell = StringBuilder() }
+                !quoted && ch == delimiter -> { row.add(cell.toString()); cell = StringBuilder() }
                 !quoted && ch == '\n' -> { row.add(cell.toString()); cell = StringBuilder(); rows.add(row); row = mutableListOf() }
                 else -> cell.append(ch)
             }; i++
@@ -39,37 +89,62 @@ object BatchParser {
     }
 
     private fun parseXlsx(bytes: ByteArray): List<List<String>> {
-        var shared = listOf<String>(); var sheetXml: ByteArray? = null
+        var shared = listOf<String>(); var stylesXml: ByteArray? = null
+        var workbookXml: ByteArray? = null; var relsXml: ByteArray? = null
+        val sheets = linkedMapOf<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
             var e = zip.nextEntry
             while (e != null) {
                 when {
                     e.name == "xl/sharedStrings.xml" -> shared = parseShared(zip.readBytes())
-                    e.name.matches(Regex("xl/worksheets/sheet\\d+\\.xml")) && sheetXml == null -> sheetXml = zip.readBytes()
+                    e.name == "xl/styles.xml" -> stylesXml = zip.readBytes()
+                    e.name == "xl/workbook.xml" -> workbookXml = zip.readBytes()
+                    e.name == "xl/_rels/workbook.xml.rels" -> relsXml = zip.readBytes()
+                    e.name.matches(Regex("xl/worksheets/sheet\\d+\\.xml")) ->
+                        sheets[e.name] = zip.readBytes()
                     else -> zip.readBytes()
                 }
                 e = zip.nextEntry
             }
         }
+        val date1904 = workbookXml?.let {
+            String(it, Charsets.UTF_8).contains("date1904=\"1\"") ||
+            String(it, Charsets.UTF_8).contains("date1904=\"true\"")
+        } ?: false
+        // Honour workbook sheet order, not zip-entry order (demo file has
+        // an instructions sheet after the data sheet).
+        val sheetXml = firstSheetXml(workbookXml, relsXml, sheets)
+            ?: sheets.values.firstOrNull()
+        // A real Excel date cell stores a serial number (e.g. 46372), not text.
+        // Without the style table that serial would print on the certificate.
+        val dateStyles = stylesXml?.let { parseDateStyleIndexes(it) } ?: emptySet()
         val xml = sheetXml ?: throw IllegalArgumentException("No worksheet found in Excel file")
         val parser = XmlPullParserFactory.newInstance().newPullParser()
         parser.setInput(ByteArrayInputStream(xml), "UTF-8")
         val rows = mutableListOf<List<String>>(); var row = mutableMapOf<Int, String>()
-        var cellRef = ""; var cellType = ""; var inValue = false; var inInline = false; val sb = StringBuilder()
+        var cellRef = ""; var cellType = ""; var cellStyle = -1; var inValue = false; var inInline = false; val sb = StringBuilder()
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
             when (event) {
                 XmlPullParser.START_TAG -> when (parser.name) {
                     "row" -> row = mutableMapOf()
-                    "c" -> { cellRef = parser.getAttributeValue(null, "r") ?: ""; cellType = parser.getAttributeValue(null, "t") ?: "" }
-                    "v" -> { inValue = true; sb.setLength(0) }
-                    "t" -> { inInline = true; sb.setLength(0) }
+                    "c" -> { cellRef = parser.getAttributeValue(null, "r") ?: ""; cellType = parser.getAttributeValue(null, "t") ?: ""
+                        cellStyle = parser.getAttributeValue(null, "s")?.toIntOrNull() ?: -1; sb.setLength(0) }
+                    "v" -> inValue = true
+                    "t" -> inInline = true
                 }
                 XmlPullParser.TEXT -> if (inValue || inInline) sb.append(parser.text)
                 XmlPullParser.END_TAG -> when (parser.name) {
                     "v", "t" -> {
                         val raw = sb.toString()
-                        val value = if (cellType == "s") shared.getOrNull(raw.toIntOrNull() ?: -1) ?: raw else raw
+                        val value = when {
+                            cellType == "s" -> shared.getOrNull(raw.toIntOrNull() ?: -1) ?: raw
+                            cellStyle in dateStyles -> raw.toDoubleOrNull()?.let { excelSerialToDate(it, date1904) } ?: raw
+                            cellType == "e" -> ""
+                            cellType == "b" -> if (raw == "1") "TRUE" else "FALSE"
+                            cellType == "inlineStr" || cellType == "str" -> raw
+                            else -> cleanNumber(raw)
+                        }
                         row[colIndex(cellRef)] = value; inValue = false; inInline = false
                     }
                     "row" -> if (row.isNotEmpty()) {
@@ -97,6 +172,79 @@ object BatchParser {
             event = parser.next()
         }
         return out
+    }
+
+    /** Indexes into cellXfs whose number format is a date/time format. */
+    private fun parseDateStyleIndexes(bytes: ByteArray): Set<Int> {
+        val builtinDate = (14..22) + (27..36) + (45..47) + listOf(50, 57)
+        val custom = mutableMapOf<Int, String>()
+        val xfNumFmts = mutableListOf<Int>()
+        val parser = XmlPullParserFactory.newInstance().newPullParser()
+        parser.setInput(ByteArrayInputStream(bytes), "UTF-8")
+        var inCellXfs = false
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> when (parser.name) {
+                    "numFmt" -> {
+                        val id = parser.getAttributeValue(null, "numFmtId")?.toIntOrNull()
+                        val code = parser.getAttributeValue(null, "formatCode") ?: ""
+                        if (id != null) custom[id] = code
+                    }
+                    "cellXfs" -> inCellXfs = true
+                    "xf" -> if (inCellXfs) xfNumFmts.add(parser.getAttributeValue(null, "numFmtId")?.toIntOrNull() ?: 0)
+                }
+                XmlPullParser.END_TAG -> if (parser.name == "cellXfs") inCellXfs = false
+            }
+            event = parser.next()
+        }
+        return xfNumFmts.mapIndexedNotNull { i, fmtId ->
+            val isDate = fmtId in builtinDate || custom[fmtId]?.let { isDateFormatCode(it) } == true
+            if (isDate) i else null
+        }.toSet()
+    }
+
+    private fun isDateFormatCode(code: String): Boolean {
+        // Ignore quoted literals and [$-409]-style locale/colour sections.
+        val bare = code.replace(Regex("\"[^\"]*\""), "").replace(Regex("\\[[^]]*]"), "").lowercase()
+        return bare.contains('y') || bare.contains('d') ||
+            (bare.contains('m') && (bare.contains('/') || bare.contains('-') || bare.contains(':')))
+    }
+
+    /** Excel serial day -> "16 December 2026" (the demo format's style). */
+    @JvmOverloads fun excelSerialToDate(serial: Double, date1904: Boolean = false): String {
+        if (serial < 1.0) return ""
+        // 1899-12-30 epoch absorbs Excel's fictitious 1900-02-29 for modern dates.
+        val epoch = if (date1904) java.time.LocalDate.of(1904, 1, 1)
+                    else java.time.LocalDate.of(1899, 12, 30)
+        val date = epoch.plusDays(serial.toLong())
+        return date.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.ENGLISH))
+    }
+
+    private fun cleanNumber(raw: String): String {
+        val n = raw.toDoubleOrNull() ?: return raw
+        return if (n == n.toLong().toDouble() && kotlin.math.abs(n) < 1e15)
+            n.toLong().toString() else raw
+    }
+
+    private fun firstSheetXml(workbook: ByteArray?, rels: ByteArray?,
+                              sheets: Map<String, ByteArray>): ByteArray? {
+        if (workbook == null || rels == null) return null
+        val wb = String(workbook, Charsets.UTF_8)
+        val rid = Regex("<sheet[^>]*r:id=\"([^\"]+)\"").find(wb)?.groupValues?.get(1)
+            ?: return null
+        val relText = String(rels, Charsets.UTF_8)
+        val target = Regex("<Relationship[^>]*Id=\"" + Regex.escape(rid) +
+            "\"[^>]*Target=\"([^\"]+)\"").find(relText)?.groupValues?.get(1)
+            ?: Regex("<Relationship[^>]*Target=\"([^\"]+)\"[^>]*Id=\"" +
+                Regex.escape(rid) + "\"").find(relText)?.groupValues?.get(1)
+            ?: return null
+        val path = when {
+            target.startsWith("/") -> target.trimStart('/')
+            target.startsWith("xl/") -> target
+            else -> "xl/" + target.removePrefix("./")
+        }
+        return sheets[path]
     }
 
     private fun colIndex(ref: String): Int {

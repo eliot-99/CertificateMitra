@@ -21,7 +21,10 @@ public class TemplateShotTest {
     android.graphics.Paint bp = new android.graphics.Paint();
     bp.setShader(new android.graphics.LinearGradient(0,0,800,600,0xFF0E7C86,0xFFF59E0B,android.graphics.Shader.TileMode.CLAMP));
     bc.drawRect(0,0,800,600,bp);
-    bp.setShader(null); bp.setColor(0xFFFFFFFF); bc.drawCircle(650,120,90,bp);
+    // Rectangular bands only — deliberately NO circle, so QA screenshots
+    // can never again look like the app circularly masks the background.
+    bp.setShader(null); bp.setColor(0xFFFFFFFF); bc.drawRect(0,0,800,70,bp);
+    bp.setColor(0xFF111827); bc.drawRect(0,530,800,600,bp);
     for (int ti : new int[]{0,7,6}) {
       Bitmap none = CertRenderer.INSTANCE.render(d, Templates.INSTANCE.getAll().get(ti), null,null,null,0,null,876,620,null,null,0f);
       Bitmap low  = CertRenderer.INSTANCE.render(d, Templates.INSTANCE.getAll().get(ti), null,null,null,0,null,876,620,null,bgImg,0.18f);
@@ -34,7 +37,7 @@ public class TemplateShotTest {
       }
       System.out.println("bg template "+ti+" diffLow="+dLow+" diffHigh="+dHigh);
       if(dLow==0||dHigh<=dLow) throw new AssertionError("bg opacity not applied template "+ti);
-      File bf=new File("/home/hatch/workspace/certificatemintra-app/qa/bg-v22/template-"+(ti+1)+"-bg65.png");
+      File bf=new File("/home/hatch/workspace/certificatemintra-app/qa/bg-v23/template-"+(ti+1)+"-bg65.png");
       bf.getParentFile().mkdirs();
       try(FileOutputStream o=new FileOutputStream(bf)){ CertRenderer.INSTANCE.render(d,Templates.INSTANCE.getAll().get(ti),null,null,null,0,null,1754,1240,null,bgImg,0.35f).compress(Bitmap.CompressFormat.PNG,100,o); }
     }
@@ -46,13 +49,13 @@ public class TemplateShotTest {
     pp.setColor(0xFFFF0000); pc.drawRect(0,0,600,350,pp);
     pp.setColor(0xFF00AA55); pc.drawRect(0,350,600,850,pp);
     pp.setColor(0xFF0000FF); pc.drawRect(0,850,600,1200,pp);
-    pp.setColor(0xFFFFFFFF); pc.drawCircle(300,600,120,pp);
+    pp.setColor(0xFFFFFFFF); pc.drawRect(0,500,600,530,pp);
     Bitmap landscape = Bitmap.createBitmap(1600,700,Bitmap.Config.ARGB_8888);
     android.graphics.Canvas lc=new android.graphics.Canvas(landscape);
     pp.setColor(0xFFFF0000); lc.drawRect(0,0,250,700,pp);
     pp.setColor(0xFF00AA55); lc.drawRect(250,0,1350,700,pp);
     pp.setColor(0xFF0000FF); lc.drawRect(1350,0,1600,700,pp);
-    pp.setColor(0xFFFFFFFF); lc.drawCircle(800,350,110,pp);
+    pp.setColor(0xFFFFFFFF); lc.drawRect(700,0,730,700,pp);
     android.graphics.Rect pr=CertRenderer.INSTANCE.coverSourceRect(600,1200,1754,1240);
     android.graphics.Rect lr=CertRenderer.INSTANCE.coverSourceRect(1600,700,1754,1240);
     System.out.println("cover portrait src="+pr+" landscape src="+lr);
@@ -66,7 +69,7 @@ public class TemplateShotTest {
       for(int[] pt:pts){int px=out.getPixel(pt[0],pt[1]);
         if(android.graphics.Color.green(px)<120||android.graphics.Color.red(px)>90||android.graphics.Color.blue(px)>120)
           throw new AssertionError(coverNames[ci]+" edge not covered at "+pt[0]+","+pt[1]+" #"+Integer.toHexString(px));}
-      File cf=new File("/home/hatch/workspace/certificatemintra-app/qa/bg-v22/"+coverNames[ci]+".png");
+      File cf=new File("/home/hatch/workspace/certificatemintra-app/qa/bg-v23/"+coverNames[ci]+".png");
       cf.getParentFile().mkdirs();
       try(FileOutputStream o=new FileOutputStream(cf)){out.compress(Bitmap.CompressFormat.PNG,100,o);}
       System.out.println(coverNames[ci]+" full-cover edges PASS "+cf.length());
@@ -80,5 +83,72 @@ public class TemplateShotTest {
     rows = BatchParser.INSTANCE.parse(new FileInputStream(csv), csv.getName());
     System.out.println("csv rows="+rows.size());
     if(rows.size()!=3) throw new AssertionError("csv parse failed");
+    // Excel "CSV UTF-8" export carries a BOM before the first header.
+    byte[] bomCsv = "\uFEFFname,course,date\nTest User,Python,16 December 2026\n".getBytes("UTF-8");
+    rows = BatchParser.INSTANCE.parse(new java.io.ByteArrayInputStream(bomCsv), "batch.csv");
+    if(rows.size()!=1 || !"Test User".equals(rows.get(0).get("name"))) throw new AssertionError("BOM csv parse failed: "+rows);
+    // A real Excel date cell is a serial number; it must become a readable date.
+    String converted = BatchParser.INSTANCE.excelSerialToDate(46372.0);
+    if(!"16 December 2026".equals(converted)) throw new AssertionError("excel serial date failed: "+converted);
+    // End to end: a workbook whose date cell is a real Excel date, not text.
+    java.io.File dx = new java.io.File("/home/hatch/workspace/certificatemintra-app/robo-test/fixtures/batch-excel-date.xlsx");
+    rows = BatchParser.INSTANCE.parse(new FileInputStream(dx), dx.getName());
+    if(rows.size()!=1 || !"16 December 2026".equals(rows.get(0).get("date")))
+      throw new AssertionError("xlsx date cell parse failed: "+rows);
+    System.out.println("batch BOM + excel-date regressions PASS");
+    // v2.3 parser hardening: semicolon Excel CSV, UTF-16, title row,
+    // friendly headers, quoted commas/newlines, blank names skipped.
+    String semi="Report title;;\nFull Name;Course;Certificate ID\n\"Das, A.\";Python;1001\n;Skip;1002\n";
+    rows=BatchParser.INSTANCE.parse(new java.io.ByteArrayInputStream(semi.getBytes("UTF-8")),"b.csv");
+    if(rows.size()!=1||!"Das, A.".equals(rows.get(0).get("name"))||!"1001".equals(rows.get(0).get("certificate_id")))
+      throw new AssertionError("semicolon/alias csv failed: "+rows);
+    byte[] u16="name,course\nUtf Sixteen,Excel\n".getBytes("UTF-16LE");
+    byte[] u16bom=new byte[u16.length+2]; u16bom[0]=(byte)0xFF; u16bom[1]=(byte)0xFE;
+    System.arraycopy(u16,0,u16bom,2,u16.length);
+    rows=BatchParser.INSTANCE.parse(new java.io.ByteArrayInputStream(u16bom),"b.csv");
+    if(rows.size()!=1||!"Utf Sixteen".equals(rows.get(0).get("name"))) throw new AssertionError("utf16 csv failed: "+rows);
+    String quoted="name,achievement\n\"Line One\nLine Two\",\"Done, well\"\n";
+    rows=BatchParser.INSTANCE.parse(new java.io.ByteArrayInputStream(quoted.getBytes("UTF-8")),"b.csv");
+    if(rows.size()!=1||!"Done, well".equals(rows.get(0).get("achievement"))) throw new AssertionError("quoted csv failed: "+rows);
+    try { BatchParser.INSTANCE.parse(new java.io.ByteArrayInputStream("course\nX\n".getBytes("UTF-8")),"b.csv");
+      throw new AssertionError("missing name header not rejected");
+    } catch (IllegalArgumentException expected) {}
+    System.out.println("parser hardening PASS");
+    // Every template: rectangular bg at 100% must change all four corners
+    // (no circular mask, no opaque full-page overlay hiding the photo).
+    Bitmap solid=Bitmap.createBitmap(400,300,Bitmap.Config.ARGB_8888);
+    new android.graphics.Canvas(solid).drawColor(0xFF00AA55);
+    for(int ti=0;ti<12;ti++){
+      Bitmap none=CertRenderer.INSTANCE.render(d,Templates.INSTANCE.getAll().get(ti),null,null,null,0,null,876,620,null,null,0f);
+      Bitmap full=CertRenderer.INSTANCE.render(d,Templates.INSTANCE.getAll().get(ti),null,null,null,0,null,876,620,null,solid,1f);
+      int[][] corners={{6,6},{869,6},{6,613},{869,613}};
+      for(int[] pt:corners){
+        int a=none.getPixel(pt[0],pt[1]), b=full.getPixel(pt[0],pt[1]);
+        if(Math.abs(android.graphics.Color.green(a)-android.graphics.Color.green(b))<25
+           && Math.abs(android.graphics.Color.red(a)-android.graphics.Color.red(b))<25)
+          throw new AssertionError("bg not visible at corner template "+ti+" "+pt[0]+","+pt[1]);
+      }
+      File bf=new File("/home/hatch/workspace/certificatemintra-app/qa/bg-v23/all-template-"+(ti+1)+"-bg100.png");
+      bf.getParentFile().mkdirs();
+      try(FileOutputStream o=new FileOutputStream(bf)){full.compress(Bitmap.CompressFormat.PNG,100,o);}
+    }
+    System.out.println("all-template rectangular bg corners PASS");
+    // Long text, empty optionals, logo + two signatures, every font style.
+    Bitmap logo=android.graphics.BitmapFactory.decodeFile("/home/hatch/workspace/certificatemintra-app/native/assets/badge-gold.png");
+    CertData hard=new CertData("International Institute of Advanced Professional Excellence and Innovation",
+      "Certificate of Outstanding Achievement and Professional Excellence",
+      "Alexandria Catherine Montgomery-Williams","Advanced Full-Stack Software Engineering and Cloud Architecture",
+      "Completed with Highest Distinction and Honours",
+      "This certificate is proudly presented in recognition of outstanding dedication, exceptional achievement, successful completion of every module, and exemplary performance throughout the entire professional programme.",
+      "16 December 2026","CM-2026-VERY-LONG-CERTIFICATE-ID-0001","Professor Dr. Priyadarshini Sen","Director of Academic Affairs",
+      "Professor Jonathan Reed","Head of Department");
+    for(int fs=0;fs<3;fs++){
+      Bitmap out=CertRenderer.INSTANCE.render(hard,Templates.INSTANCE.getAll().get(0),logo,logo,logo,fs,0xFF2563EB,1754,1240,logo,bgImg,0.25f);
+      File hf=new File("/home/hatch/workspace/certificatemintra-app/qa/bg-v23/long-text-font"+fs+".png");
+      try(FileOutputStream o=new FileOutputStream(hf)){out.compress(Bitmap.CompressFormat.PNG,100,o);}
+    }
+    CertData empty=new CertData("Org","Certificate","Only Name","","","","","","","","","");
+    CertRenderer.INSTANCE.render(empty,Templates.INSTANCE.getAll().get(10),null,null,null,0,null,1754,1240,null,null,0f);
+    System.out.println("long-text/empty/logo/signature/font renders PASS");
   }
 }
