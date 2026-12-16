@@ -294,10 +294,10 @@ private class Ctx(
             rib.lineTo(cx + r * 0.28f, cy + r * 1.42f); rib.lineTo(cx + r * 0.92f, cy + r * 1.72f)
             rib.lineTo(cx + r * 0.52f, cy + r * 0.70f); rib.close(); c.drawPath(rib, p)
         }
-        val serr = Path(); val teeth = 72
+        val serr = Path(); val teeth = 96
         for (i in 0..teeth) {
             val ang = i.toFloat() / teeth * 2 * PI
-            val rad = r * if (i % 2 == 0) 1.07f else 0.97f
+            val rad = r * if (i % 2 == 0) 1.045f else 0.985f
             val x = cx + cos(ang).toFloat() * rad; val y = cy + sin(ang).toFloat() * rad
             if (i == 0) serr.moveTo(x, y) else serr.lineTo(x, y)
         }
@@ -307,9 +307,13 @@ private class Ctx(
             intArrayOf(mix(outer, Color.WHITE, 0.55f), outer, inner),
             floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
         c.drawPath(serr, p); p.shader = null
-        stroke(Color.WHITE, max(1.2f, H * 0.0022f), 235); c.drawCircle(cx, cy, r * 0.80f, p)
-        stroke(Color.WHITE, max(1f, H * 0.0012f), 200); c.drawCircle(cx, cy, r * 0.66f, p)
-        star(cx, cy, r * 0.40f, starColor)
+        stroke(Color.WHITE, max(1.2f, H * 0.0022f), 235); c.drawCircle(cx, cy, r * 0.82f, p)
+        // dotted engraved ring between the two rules
+        fill(Color.WHITE, 215)
+        for (i in 0 until 40) { val a = i / 40.0 * 2 * PI
+            c.drawCircle(cx + cos(a).toFloat() * r * 0.735f, cy + sin(a).toFloat() * r * 0.735f, max(1f, r * 0.022f), p) }
+        stroke(Color.WHITE, max(1f, H * 0.0012f), 200); c.drawCircle(cx, cy, r * 0.65f, p)
+        star(cx, cy, r * 0.38f, starColor)
     }
 
     fun sigBlock(cx: Float, lineY: Float, halfW: Float, bmp: Bitmap?, name: String, title: String,
@@ -411,6 +415,69 @@ private class Ctx(
         fill(color, a); c.drawOval(RectF(-len / 2, -len * 0.20f, len / 2, len * 0.20f), p)
         stroke(Color.WHITE, max(1f, H * 0.0012f), 130); c.drawLine(-len * 0.42f, 0f, len * 0.42f, 0f, p)
         c.restore()
+    }
+
+
+    /** Precise double-rule frame: outer rule + inner hairline, exact insets. */
+    fun frameDouble(insetX: Float, insetY: Float, outer: Int, inner: Int, outerW: Float = H * 0.0032f) {
+        stroke(outer, outerW); c.drawRect(W * insetX, H * insetY, W * (1 - insetX), H * (1 - insetY), p)
+        stroke(inner, H * 0.0012f, 190)
+        c.drawRect(W * insetX + H * 0.011f, H * insetY + H * 0.011f,
+            W * (1 - insetX) - H * 0.011f, H * (1 - insetY) - H * 0.011f, p)
+    }
+    /** Engineered corner ornament: stepped double L, quarter arc, end diamonds.
+     *  (cx,cy) is the frame corner; sx/sy point INTO the page. All arms share
+     *  the frame baseline so corners align perfectly with the border rules. */
+    fun cornerOrnament(cx: Float, cy: Float, sx: Float, sy: Float, color: Int, accentC: Int, arm: Float = H * 0.115f) {
+        val step = H * 0.016f
+        // stepped L (two parallel arms, exact offset)
+        line(cx, cy, cx + sx * arm, cy, color, H * 0.0042f)
+        line(cx, cy, cx, cy + sy * arm * 0.78f, color, H * 0.0042f)
+        line(cx + sx * step, cy + sy * step, cx + sx * arm * 0.72f, cy + sy * step, accentC, H * 0.0016f)
+        line(cx + sx * step, cy + sy * step, cx + sx * step, cy + sy * arm * 0.55f, accentC, H * 0.0016f)
+        // quarter arc joining the inner arms
+        val ar = arm * 0.42f
+        stroke(accentC, H * 0.0016f, 220)
+        val start = when { sx > 0 && sy > 0 -> 0f; sx < 0 && sy > 0 -> 90f; sx < 0 && sy < 0 -> 180f; else -> 270f }
+        c.drawArc(RectF(cx + sx * step - ar, cy + sy * step - ar, cx + sx * step + ar, cy + sy * step + ar),
+            start, 90f, false, p)
+        diamond(cx, cy, H * 0.0095f, accentC)
+        diamond(cx + sx * (arm + H * 0.016f), cy, H * 0.006f, color)
+        diamond(cx, cy + sy * (arm * 0.78f + H * 0.016f), H * 0.006f, color)
+    }
+    fun cornerSet(insetX: Float, insetY: Float, color: Int, accentC: Int, arm: Float = H * 0.115f) {
+        cornerOrnament(W * insetX, H * insetY, 1f, 1f, color, accentC, arm)
+        cornerOrnament(W * (1 - insetX), H * insetY, -1f, 1f, color, accentC, arm)
+        cornerOrnament(W * insetX, H * (1 - insetY), 1f, -1f, color, accentC, arm)
+        cornerOrnament(W * (1 - insetX), H * (1 - insetY), -1f, -1f, color, accentC, arm)
+    }
+    /** Fine bracket corners (modern/corporate): single-weight L + end tick. */
+    fun bracketSet(insetX: Float, insetY: Float, color: Int, arm: Float = W * 0.052f, wdt: Float = H * 0.0045f) {
+        for ((fx, fy, sx, sy) in listOf(listOf(insetX, insetY, 1f, 1f), listOf(1 - insetX, insetY, -1f, 1f),
+                listOf(insetX, 1 - insetY, 1f, -1f), listOf(1 - insetX, 1 - insetY, -1f, -1f))) {
+            line(W * fx, H * fy, W * fx + sx * arm, H * fy, color, wdt)
+            line(W * fx, H * fy, W * fx, H * fy + sy * arm * 0.72f, color, wdt)
+        }
+    }
+    /** Proper laurel branch: curved stem, paired tapered leaves along it. */
+    fun laurelBranch(cx: Float, cy: Float, side: Float, color: Int, accentC: Int) {
+        val rx = H * 0.135f; val ry = H * 0.265f
+        stroke(color, H * 0.0028f, 215)
+        c.drawArc(RectF(cx - rx, cy - ry, cx + rx, cy + ry), if (side < 0) 105f else -75f, 150f, false, p)
+        for (i in 0..9) {
+            val f = i / 9f
+            val angDeg = if (side < 0) 112f + f * 136f else 68f - f * 136f
+            val a = Math.toRadians(angDeg.toDouble())
+            val lx = cx + cos(a).toFloat() * rx; val ly = cy + sin(a).toFloat() * ry
+            val len = H * (0.040f + sin(f * PI).toFloat() * 0.022f)
+            leaf(lx, ly, len, angDeg + (if (side < 0) 128f else 52f), if (i % 3 == 2) accentC else color, 232)
+        }
+        diamond(cx, cy + ry + H * 0.018f, H * 0.007f, accentC)
+    }
+    /** Hairline dot row (restrained texture, exact pitch). */
+    fun dotRow(x0: Float, x1: Float, y: Float, color: Int, a: Int = 150, pitch: Float = H * 0.030f, rad: Float = H * 0.0032f) {
+        fill(color, a); var x = x0
+        while (x <= x1 + 0.5f) { c.drawCircle(x, y, rad, p); x += pitch }
     }
 
     /** Shield outline path centred on cx, top edge at topY. */
@@ -628,8 +695,7 @@ object CertRenderer {
         val (W, H, t) = Triple(r.W, r.H, r.t)
         r.stroke(r.accent, H * 0.006f); r.c.drawRect(W * 0.035f, H * 0.045f, W * 0.965f, H * 0.955f, r.p)
         r.stroke(t.primary, H * 0.0022f); r.c.drawRect(W * 0.047f, H * 0.062f, W * 0.953f, H * 0.938f, r.p)
-        for ((fx, fy) in listOf(0.035f to 0.045f, 0.965f to 0.045f, 0.035f to 0.955f, 0.965f to 0.955f))
-            r.diamond(W * fx, H * fy, H * 0.016f, r.accent)
+        r.cornerSet(0.035f, 0.045f, t.primary, r.accent, H * 0.095f)
         val bx0 = W * 0.056f; val bx1 = W * 0.944f; val by0 = H * 0.074f; val by1 = H * 0.926f; val band = H * 0.024f
         r.guilloche(bx0, by0, bx1, by0 + band, true, r.accent, t.primary)
         r.guilloche(bx0, by1 - band, bx1, by1, true, r.accent, t.primary)
@@ -711,32 +777,25 @@ object CertRenderer {
     /** Emerald Botanical: concentric corner arcs + leaf sprigs, date-first footer. */
     private fun emerald(r: Ctx) {
         val (W, H, t) = Triple(r.W, r.H, r.t)
-        // corner arcs (top-left + bottom-right)
-        for ((cx, cy, start) in listOf(Triple(0f, 0f, 0f), Triple(W, H, 180f))) {
-            for (i in 0..4) {
-                val rad = H * (0.100f + i * 0.0325f)
-                r.stroke(if (i % 2 == 0) r.accent else t.primary, H * (0.010f - i * 0.0014f), 235 - i * 28)
-                r.c.drawArc(RectF(cx - rad, cy - rad, cx + rad, cy + rad), start, 90f, false, r.p)
-            }
-        }
-        // leaf sprigs along the two arc corners
-        fun sprig(ox: Float, oy: Float, dirX: Float, dirY: Float, baseAngle: Float) {
-            r.stroke(t.primary, H * 0.0026f, 200)
+        // refined botanical: double frame, engineered corners, small sprigs
+        // tucked INSIDE two corners only (restraint), exact alignment
+        r.frameDouble(0.038f, 0.050f, t.primary, r.accent, H * 0.0034f)
+        r.cornerSet(0.038f, 0.050f, t.primary, r.accent, H * 0.105f)
+        fun sprig(ox: Float, oy: Float, sx: Float, sy: Float) {
+            r.stroke(t.primary, H * 0.0024f, 205)
             val path = Path(); path.moveTo(ox, oy)
-            path.quadTo(ox + dirX * W * 0.045f, oy + dirY * H * 0.038f, ox + dirX * W * 0.095f, oy + dirY * H * 0.088f)
+            path.quadTo(ox + sx * W * 0.030f, oy + sy * H * 0.024f, ox + sx * W * 0.064f, oy + sy * H * 0.056f)
             r.c.drawPath(path, r.p)
             for (i in 0..4) {
-                val f = 0.18f + i * 0.19f
-                val lx = ox + dirX * W * 0.095f * f; val ly = oy + dirY * H * 0.088f * f * f
-                r.leaf(lx, ly, H * (0.068f - i * 0.006f), baseAngle + (if (i % 2 == 0) -32f else 32f) * dirX,
+                val f = 0.16f + i * 0.20f
+                val lx = ox + sx * W * 0.064f * f; val ly = oy + sy * H * 0.056f * f * f
+                r.leaf(lx, ly, H * (0.042f - i * 0.004f),
+                    (if (sx > 0) 40f else 140f) + (if (i % 2 == 0) -30f else 30f) * sx * sy,
                     if (i % 2 == 0) r.accent else t.primary, 235)
             }
         }
-        sprig(W * 0.018f, H * 0.030f, 1f, 1f, 38f)
-        sprig(W * 0.982f, H * 0.970f, -1f, -1f, 218f)
-        // thin inner frame, open at the arc corners
-        r.stroke(t.primary, H * 0.0020f, 200)
-        r.c.drawRect(W * 0.045f, H * 0.058f, W * 0.955f, H * 0.942f, r.p)
+        sprig(W * 0.070f, H * 0.092f, 1f, 1f)
+        sprig(W * 0.930f, H * 0.908f, -1f, -1f)
         val hasLogo = r.logoAt(W / 2, H * 0.118f, W * 0.18f, H * 0.075f)
         r.stack(W / 2, if (hasLogo) H * 0.200f else H * 0.148f, W * 0.80f, t.primary, t.text,
             r.serifB, r.sans, r.serifB, gap = if (hasLogo) 0.88f else 1f, divider = 2)
@@ -752,10 +811,7 @@ object CertRenderer {
         r.stroke(t.primary, H * 0.009f); r.c.drawRect(W * 0.032f, H * 0.042f, W * 0.968f, H * 0.958f, r.p)
         r.stroke(r.accent, H * 0.0022f); r.c.drawRect(W * 0.046f, H * 0.060f, W * 0.954f, H * 0.940f, r.p)
         r.stroke(t.primary, H * 0.0014f, 170); r.c.drawRect(W * 0.053f, H * 0.069f, W * 0.947f, H * 0.931f, r.p)
-        for ((fx, fy) in listOf(0.032f to 0.042f, 0.968f to 0.042f, 0.032f to 0.958f, 0.968f to 0.958f)) {
-            if (!r.hasBg) { r.fill(t.bg); r.c.drawRect(W * fx - H * 0.016f, H * fy - H * 0.016f, W * fx + H * 0.016f, H * fy + H * 0.016f, r.p) }
-            r.diamond(W * fx, H * fy, H * 0.013f, r.accent)
-        }
+        r.cornerSet(0.032f, 0.042f, t.primary, r.accent, H * 0.105f)
         val hasLogo = r.logoAt(W / 2, H * 0.122f, W * 0.17f, H * 0.072f)
         val orgY = if (hasLogo) H * 0.198f else H * 0.142f
         r.txt(r.d.org.uppercase(), W / 2, orgY, H * 0.028f, t.primary, r.sansB, spacing = 0.22f, maxW = W * 0.80f)
@@ -865,10 +921,9 @@ object CertRenderer {
         r.poly(listOf(0f to H * 0.875f, W * 0.315f to H, W * 0.30f to H, 0f to H * 0.905f), r.accent)
         // bottom-right corner triangle behind seal
         r.poly(listOf(W to H * 0.78f, W to H, W * 0.845f to H), t.primary, 14)
-        // dot grid, mid-right
-        r.fill(t.primary, 60)
-        for (row in 0..3) for (col in 0..5)
-            r.c.drawCircle(W * (0.845f + col * 0.022f), H * (0.50f + row * 0.038f), H * 0.0045f, r.p)
+        // fine dot column, mid-right (exact pitch)
+        r.fill(t.primary, 70)
+        for (row in 0..5) r.c.drawCircle(W * 0.930f, H * (0.50f + row * 0.042f), H * 0.0042f, r.p)
         val x = W * 0.075f; val maxW = W * 0.66f
         val hasLogo = r.logoAt(x, H * 0.105f, W * 0.18f, H * 0.075f, left = true)
         val orgY = if (hasLogo) H * 0.205f else H * 0.140f
@@ -904,35 +959,21 @@ object CertRenderer {
     /** Vintage Parchment: vignette, ornate scroll corners, red wax seal. */
     private fun vintage(r: Ctx) {
         val (W, H, t) = Triple(r.W, r.H, r.t)
-        // parchment vignette (flat radial shading, no glow)
         r.p.style = Paint.Style.FILL
         r.p.shader = RadialGradient(W / 2, H / 2, W * 0.72f,
-            intArrayOf(r.mix(t.bg, Color.WHITE, 0.35f), t.bg, r.mix(t.bg, 0xFF8A6A34.toInt(), 0.45f)),
+            intArrayOf(r.mix(t.bg, Color.WHITE, 0.30f), t.bg, r.mix(t.bg, 0xFF8A6A34.toInt(), 0.38f)),
             floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP)
         if (r.hasBg) r.p.alpha = 150
         r.c.drawRect(0f, 0f, W, H, r.p); r.p.shader = null; r.p.alpha = 255
-        r.stroke(t.primary, H * 0.0045f); r.c.drawRect(W * 0.038f, H * 0.050f, W * 0.962f, H * 0.950f, r.p)
-        r.stroke(r.accent, H * 0.0018f); r.c.drawRect(W * 0.050f, H * 0.066f, W * 0.950f, H * 0.934f, r.p)
-        // ornate scroll corners
-        fun scroll(cx: Float, cy: Float, sx: Float, sy: Float) {
-            r.stroke(t.primary, H * 0.0032f)
-            for (i in 0..2) {
-                val rad = H * (0.030f + i * 0.020f)
-                val start = when { sx > 0 && sy > 0 -> 0f; sx < 0 && sy > 0 -> 90f; sx < 0 && sy < 0 -> 180f; else -> 270f }
-                r.c.drawArc(RectF(cx - rad, cy - rad, cx + rad, cy + rad), start, 270f, false, r.p)
-            }
-            r.fill(r.accent); r.c.drawCircle(cx, cy, H * 0.007f, r.p)
-            r.line(cx, cy, cx + sx * W * 0.075f, cy, t.primary, H * 0.0026f)
-            r.line(cx, cy, cx, cy + sy * H * 0.095f, t.primary, H * 0.0026f)
-            r.diamond(cx + sx * W * 0.088f, cy, H * 0.0075f, r.accent)
-            r.diamond(cx, cy + sy * H * 0.110f, H * 0.0075f, r.accent)
-        }
-        scroll(W * 0.075f, H * 0.100f, 1f, 1f); scroll(W * 0.925f, H * 0.100f, -1f, 1f)
-        scroll(W * 0.075f, H * 0.900f, 1f, -1f); scroll(W * 0.925f, H * 0.900f, -1f, -1f)
-        val hasLogo = r.logoAt(W / 2, H * 0.125f, W * 0.17f, H * 0.075f)
-        r.stack(W / 2, if (hasLogo) H * 0.208f else H * 0.158f, W * 0.78f, t.primary, t.text,
-            r.serifB, r.serif, r.serifB, gap = if (hasLogo) 0.88f else 1f, divider = 3,
-            presented = "PROUDLY PRESENTED TO")
+        // engraved double frame + precise corner ornaments (no loose scrolls)
+        r.frameDouble(0.036f, 0.048f, t.primary, r.accent, H * 0.0042f)
+        r.cornerSet(0.036f, 0.048f, t.primary, r.accent, H * 0.125f)
+        // fine guilloche strip inside top/bottom rules
+        r.guilloche(W * 0.20f, H * 0.066f, W * 0.80f, H * 0.086f, true, r.accent, t.primary)
+        r.guilloche(W * 0.20f, H * 0.914f, W * 0.80f, H * 0.934f, true, r.accent, t.primary)
+        val hasLogo = r.logoAt(W / 2, H * 0.138f, W * 0.17f, H * 0.072f)
+        r.stack(W / 2, if (hasLogo) H * 0.216f else H * 0.168f, W * 0.78f, t.primary, t.text,
+            r.serifB, r.serif, r.serifB, gap = if (hasLogo) 0.86f else 0.97f, divider = 3)
         r.footer3(W * 0.23f, W * 0.50f, W * 0.77f, H * 0.848f, W * 0.080f, t.text, t.primary,
             H * 0.818f, H * 0.058f, 0xFF8E2323.toInt(), 0xFF5E1414.toInt(), 0xFFF3D9C8.toInt(), wax = true)
         r.certId(W * 0.165f, H * 0.108f, t.text, Paint.Align.LEFT, a = 190)
@@ -951,15 +992,14 @@ object CertRenderer {
         // concentric rings, top-right + bottom-left (flat strokes)
         for ((cx, cy) in listOf(W * 1.02f to -H * 0.06f, -W * 0.02f to H * 1.06f)) {
             for (i in 0..4) {
-                r.stroke(r.accent, H * 0.0022f, 150 - i * 24)
+                r.stroke(r.accent, H * 0.0018f, 120 - i * 18)
                 r.c.drawCircle(cx, cy, H * (0.14f + i * 0.075f), r.p)
             }
         }
         r.fill(r.accent, 26); r.c.drawCircle(W * 0.90f, H * 0.16f, H * 0.20f, r.p)
         // thin frame
         r.stroke(r.accent, H * 0.0022f, 200); r.c.drawRect(W * 0.038f, H * 0.050f, W * 0.962f, H * 0.950f, r.p)
-        for ((fx, fy) in listOf(0.038f to 0.050f, 0.962f to 0.050f, 0.038f to 0.950f, 0.962f to 0.950f))
-            r.diamond(W * fx, H * fy, H * 0.009f, r.accent)
+        r.cornerSet(0.038f, 0.050f, r.accent, r.accent, H * 0.090f)
         val hasLogo = r.logoAt(W / 2, H * 0.128f, W * 0.18f, H * 0.078f, plate = Color.WHITE)
         r.stack(W / 2, if (hasLogo) H * 0.214f else H * 0.160f, W * 0.82f, t.primary, t.text,
             r.sansB, r.sans, r.sansB, gap = if (hasLogo) 0.87f else 1f, pill = true)
@@ -973,33 +1013,22 @@ object CertRenderer {
     /** Ocean Wave: layered waves along the bottom, seal floating above them. */
     private fun ocean(r: Ctx) {
         val (W, H, t) = Triple(r.W, r.H, r.t)
-        // top hairlines
-        r.line(W * 0.06f, H * 0.058f, W * 0.94f, H * 0.058f, r.accent, H * 0.0026f)
-        r.line(W * 0.06f, H * 0.070f, W * 0.94f, H * 0.070f, t.primary, H * 0.0014f, 160)
-        // bubbles
-        r.stroke(r.accent, H * 0.0018f, 120)
-        for ((fx, fy, fr) in listOf(Triple(0.085f, 0.20f, 0.016f), Triple(0.125f, 0.30f, 0.010f),
-                Triple(0.915f, 0.22f, 0.014f), Triple(0.875f, 0.34f, 0.009f), Triple(0.945f, 0.42f, 0.008f)))
-            r.c.drawCircle(W * fx, H * fy, H * fr, r.p)
+        // restrained: fine top rules, bracket corners, layered wave footer
+        r.bracketSet(0.045f, 0.058f, t.primary, W * 0.046f, H * 0.004f)
+        r.line(W * 0.11f, H * 0.058f, W * 0.89f, H * 0.058f, r.accent, H * 0.0016f, 170)
         val hasLogo = r.logoAt(W / 2, H * 0.128f, W * 0.17f, H * 0.072f)
         r.stack(W / 2, if (hasLogo) H * 0.202f else H * 0.148f, W * 0.80f, t.primary, t.text,
             r.sansB, r.sans, r.serifB, gap = if (hasLogo) 0.86f else 0.97f, divider = 2)
-        // layered waves
         fun wave(baseY: Float, amp: Float, phase: Double, color: Int, a: Int) {
             val path = Path(); path.moveTo(0f, H)
-            val steps = 120
-            for (i in 0..steps) {
-                val f = i.toFloat() / steps
-                val y = baseY + sin(f * PI * 3.2 + phase).toFloat() * amp
-                path.lineTo(W * f, y)
-            }
+            for (i in 0..140) { val f = i.toFloat() / 140
+                path.lineTo(W * f, baseY + sin(f * PI * 2.6 + phase).toFloat() * amp) }
             path.lineTo(W, H); path.close(); r.fill(color, minOf(a, r.decorAlpha)); r.c.drawPath(path, r.p)
         }
         val deep = if (r.accentOverridden) r.mix(r.accent, Color.BLACK, 0.35f) else t.primary
-        wave(H * 0.878f, H * 0.020f, 0.6, r.mix(r.accent, Color.WHITE, 0.45f), 200)
-        wave(H * 0.905f, H * 0.018f, 2.4, r.accent, 225)
-        wave(H * 0.938f, H * 0.016f, 4.2, deep, 255)
-        // footer above the waterline
+        wave(H * 0.892f, H * 0.014f, 0.6, r.mix(r.accent, Color.WHITE, 0.55f), 190)
+        wave(H * 0.918f, H * 0.013f, 2.4, r.accent, 220)
+        wave(H * 0.948f, H * 0.011f, 4.2, deep, 255)
         r.footer3(W * 0.21f, W * 0.50f, W * 0.79f, H * 0.788f, W * 0.082f, t.text, t.primary,
             H * 0.748f, H * 0.052f, r.accent, deep, Color.WHITE, ribbon = deep, dateAbove = false)
         if (r.d.sign2Name.isNotBlank() || r.sig2 != null)
@@ -1011,37 +1040,38 @@ object CertRenderer {
     /** Sunset Arc: concentric dome bands over the top, org inside the arc. */
     private fun sunset(r: Ctx) {
         val (W, H, t) = Triple(r.W, r.H, r.t)
+        // refined arch header: thin concentric arch lines over a soft dome,
+        // not solid rainbow bands
         val cx = W / 2
-        val bands = if (r.accentOverridden)
-            listOf(r.mix(r.accent, Color.BLACK, 0.45f), r.mix(r.accent, Color.BLACK, 0.22f),
-                r.accent, r.mix(r.accent, Color.WHITE, 0.35f))
-        else listOf(0xFF6D28D9.toInt(), 0xFFDB2777.toInt(), 0xFFF97316.toInt(), 0xFFFBBF24.toInt())
-        val radii = listOf(0.400f, 0.345f, 0.290f, 0.235f)
-        for (i in bands.indices) {
-            r.fill(bands[i], r.decorAlpha)
-            val rad = H * radii[i]
-            r.c.drawArc(RectF(cx - rad, -rad, cx + rad, rad), 0f, 180f, true, r.p)
+        val dome = if (r.accentOverridden) r.accent else 0xFFF97316.toInt()
+        r.fill(r.mix(dome, Color.WHITE, 0.82f), r.decorAlpha)
+        r.c.drawArc(RectF(cx - H * 0.335f, -H * 0.335f, cx + H * 0.335f, H * 0.335f), 0f, 180f, true, r.p)
+        for (i in 0..3) {
+            val rad = H * (0.335f - i * 0.026f)
+            r.stroke(listOf(0xFF6D28D9.toInt(), 0xFFDB2777.toInt(), dome, 0xFFFBBF24.toInt())[i],
+                H * 0.0075f, 235 - i * 18)
+            r.c.drawArc(RectF(cx - rad, -rad, cx + rad, rad), 0f, 180f, false, r.p)
         }
-        // sun disc / logo inside the dome
-        if (!r.logoAt(cx, H * 0.105f, W * 0.13f, H * 0.095f, plate = Color.WHITE)) {
-            r.fill(Color.WHITE, 235); r.c.drawCircle(cx, H * 0.105f, H * 0.052f, r.p)
-            r.star(cx, H * 0.105f, H * 0.034f, bands[2])
+        if (!r.logoAt(cx, H * 0.098f, W * 0.12f, H * 0.088f, plate = Color.WHITE)) {
+            r.fill(Color.WHITE, 240); r.c.drawCircle(cx, H * 0.098f, H * 0.048f, r.p)
+            r.stroke(dome, H * 0.0024f); r.c.drawCircle(cx, H * 0.098f, H * 0.048f, r.p)
+            r.star(cx, H * 0.098f, H * 0.030f, dome)
         }
-        r.txt(r.d.org.uppercase(), cx, H * 0.215f, H * 0.029f, Color.WHITE, r.sansB,
-            spacing = 0.14f, maxW = W * 0.44f)
-        // horizon ticks either side of the dome
-        r.line(W * 0.07f, H * 0.400f, cx - H * 0.425f, H * 0.400f, bands[2], H * 0.0026f)
-        r.line(cx + H * 0.425f, H * 0.400f, W * 0.93f, H * 0.400f, bands[2], H * 0.0026f)
-        r.txt(r.d.title, cx, H * 0.472f, H * 0.050f, t.primary, r.head(r.serifB), maxW = W * 0.84f)
-        r.txt("PROUDLY PRESENTED TO", cx, H * 0.518f, H * 0.0195f, bands[1], r.sansB,
+        r.txt(r.d.org.uppercase(), cx, H * 0.205f, H * 0.028f, t.primary, r.sansB,
+            spacing = 0.14f, maxW = W * 0.50f)
+        r.line(W * 0.07f, H * 0.335f, cx - H * 0.365f, H * 0.335f, dome, H * 0.0022f, 190)
+        r.line(cx + H * 0.365f, H * 0.335f, W * 0.93f, H * 0.335f, dome, H * 0.0022f, 190)
+        r.bracketSet(0.045f, 0.955f, t.primary, W * 0.042f, H * 0.0036f)
+        r.txt(r.d.title, cx, H * 0.425f, H * 0.050f, t.primary, r.head(r.serifB), maxW = W * 0.84f)
+        r.txt("PROUDLY PRESENTED TO", cx, H * 0.470f, H * 0.0195f, 0xFFDB2777.toInt(), r.sansB,
             spacing = 0.28f, maxW = W * 0.80f)
-        r.txt(r.d.recipient, cx, H * 0.600f, H * 0.076f, t.text, r.nameF(r.serifB), maxW = W * 0.84f)
-        r.rect(cx - W * 0.17f, H * 0.620f, cx + W * 0.17f, H * 0.623f, r.accent)
-        r.txt(r.d.achievement, cx, H * 0.662f, H * 0.027f, bands[1], r.sansB, maxW = W * 0.80f)
-        r.txt(r.d.course, cx, H * 0.704f, H * 0.035f, t.primary, r.head(r.serifB), maxW = W * 0.82f)
-        r.body(cx, H * 0.742f, W * 0.68f, H * 0.022f, t.text, r.bodyF(r.sans), maxLines = 2)
-        r.footer3(W * 0.21f, W * 0.50f, W * 0.79f, H * 0.888f, W * 0.080f, t.text, t.primary,
-            H * 0.862f, H * 0.046f, r.accent, bands[1], Color.WHITE, ribbon = bands[0], dateAbove = false)
+        r.txt(r.d.recipient, cx, H * 0.556f, H * 0.078f, t.text, r.nameF(r.serifB), maxW = W * 0.84f)
+        r.rect(cx - W * 0.17f, H * 0.578f, cx + W * 0.17f, H * 0.581f, r.accent)
+        r.txt(r.d.achievement, cx, H * 0.622f, H * 0.027f, 0xFFDB2777.toInt(), r.sansB, maxW = W * 0.80f)
+        r.txt(r.d.course, cx, H * 0.666f, H * 0.036f, t.primary, r.head(r.serifB), maxW = W * 0.82f)
+        r.body(cx, H * 0.706f, W * 0.68f, H * 0.0225f, t.text, r.bodyF(r.sans), maxLines = 2)
+        r.footer3(W * 0.21f, W * 0.50f, W * 0.79f, H * 0.878f, W * 0.080f, t.text, t.primary,
+            H * 0.850f, H * 0.047f, r.accent, 0xFFDB2777.toInt(), Color.WHITE, ribbon = 0xFF6D28D9.toInt(), dateAbove = false)
         r.certId(W * 0.065f, H * 0.088f, t.text)
         if (r.d.sign2Name.isNotBlank() || r.sig2 != null)
             r.txt(r.d.date, W * 0.935f, H * 0.088f, H * 0.0175f, t.text, r.sans, Paint.Align.RIGHT, maxW = W * 0.26f, a = 200)
@@ -1059,15 +1089,7 @@ object CertRenderer {
         r.c.drawRect(0f, 0f, W, H, r.p); r.p.shader = null; r.p.alpha = 255
         r.stroke(r.accent, H * 0.0026f); r.c.drawRect(W * 0.040f, H * 0.054f, W * 0.960f, H * 0.946f, r.p)
         r.stroke(r.accent, H * 0.0012f, 150); r.c.drawRect(W * 0.049f, H * 0.066f, W * 0.951f, H * 0.934f, r.p)
-        // corner L ornaments
-        fun cornerL(cx: Float, cy: Float, sx: Float, sy: Float) {
-            r.line(cx, cy, cx + sx * W * 0.055f, cy, r.accent, H * 0.005f)
-            r.line(cx, cy, cx, cy + sy * H * 0.075f, r.accent, H * 0.005f)
-            r.diamond(cx + sx * W * 0.066f, cy, H * 0.007f, r.accent)
-            r.diamond(cx, cy + sy * H * 0.089f, H * 0.007f, r.accent)
-        }
-        cornerL(W * 0.040f, H * 0.054f, 1f, 1f); cornerL(W * 0.960f, H * 0.054f, -1f, 1f)
-        cornerL(W * 0.040f, H * 0.946f, 1f, -1f); cornerL(W * 0.960f, H * 0.946f, -1f, -1f)
+        r.cornerSet(0.040f, 0.054f, r.accent, r.accent, H * 0.115f)
         val hasLogo = r.logoAt(W / 2, H * 0.130f, W * 0.17f, H * 0.078f, plate = 0xFFF7F0DC.toInt())
         r.stack(W / 2, if (hasLogo) H * 0.216f else H * 0.164f, W * 0.80f, t.primary, t.text,
             r.serifB, r.serif, r.serifB, gap = if (hasLogo) 0.87f else 1f,
@@ -1084,11 +1106,7 @@ object CertRenderer {
         val (W, H, t) = Triple(r.W, r.H, r.t)
         r.stroke(t.primary, H * 0.007f); r.c.drawRect(W * 0.034f, H * 0.046f, W * 0.966f, H * 0.954f, r.p)
         r.stroke(r.accent, H * 0.0020f); r.c.drawRect(W * 0.046f, H * 0.062f, W * 0.954f, H * 0.938f, r.p)
-        for ((fx, fy) in listOf(0.034f to 0.046f, 0.966f to 0.046f, 0.034f to 0.954f, 0.966f to 0.954f)) {
-            if (!r.hasBg) { r.fill(t.bg); r.c.drawRect(W * fx - H * 0.015f, H * fy - H * 0.015f, W * fx + H * 0.015f, H * fy + H * 0.015f, r.p) }
-            r.fill(t.primary); r.c.drawRect(W * fx - H * 0.010f, H * fy - H * 0.010f, W * fx + H * 0.010f, H * fy + H * 0.010f, r.p)
-            r.diamond(W * fx, H * fy, H * 0.006f, r.accent)
-        }
+        r.cornerSet(0.034f, 0.046f, t.primary, r.accent, H * 0.090f)
         // crest: shield with chevron, open book and star; logo sits inside it
         val cx = W / 2; val shieldTop = H * 0.078f; val sw = H * 0.150f; val sh = H * 0.185f
         r.fill(t.primary); r.c.drawPath(r.shieldPath(cx, shieldTop, sw, sh), r.p)
@@ -1151,276 +1169,493 @@ object CertRenderer {
     }
 
     private fun artDeco(r: Ctx) { val W=r.W; val H=r.H
-        r.stroke(r.accent,H*0.003f); r.c.drawRect(W*0.04f,H*0.05f,W*0.96f,H*0.95f,r.p)
-        r.stroke(r.accent,H*0.0012f,160); r.c.drawRect(W*0.052f,H*0.066f,W*0.948f,H*0.934f,r.p)
-        for (dir in listOf(1f,-1f)) { val baseY=if(dir>0) H*0.05f else H*0.95f
-            for(i in 0..4){ val wdt=W*(0.34f-i*0.055f); val y=baseY+dir*H*(0.016f+i*0.016f)
-                r.rect(W/2-wdt/2, minOf(y,y+dir*H*0.010f), W/2+wdt/2, maxOf(y,y+dir*H*0.010f), r.accent, 235-i*28) }
-            r.diamond(W/2, baseY+dir*H*0.112f, H*0.012f, r.accent) }
-        centred(r, orgY=0.205f, divider=2, titleCaps=true); stdFooter(r)
-        r.certId(W*0.075f,H*0.108f,r.accent)
+        // true deco: stepped corner fans + double frame, sunburst crest top-centre
+        r.frameDouble(0.040f, 0.052f, r.accent, r.accent, H * 0.0030f)
+        fun fan(cx: Float, cy: Float, sx: Float, sy: Float) {
+            for (i in 0..4) {
+                val a = Math.toRadians((i * 22.5).toDouble())
+                val len = H * 0.105f
+                r.line(cx, cy, cx + sx * cos(a).toFloat() * len, cy + sy * sin(a).toFloat() * len,
+                    r.accent, H * 0.0026f, 235 - i * 22)
+            }
+            for (i in 1..3) { val rad = H * (0.034f * i)
+                r.stroke(r.accent, H * 0.0016f, 210 - i * 30)
+                val start = when { sx > 0 && sy > 0 -> 0f; sx < 0 && sy > 0 -> 90f; sx < 0 && sy < 0 -> 180f; else -> 270f }
+                r.c.drawArc(RectF(cx - rad, cy - rad, cx + rad, cy + rad), start, 90f, false, r.p) }
+            r.diamond(cx, cy, H * 0.009f, r.accent)
+        }
+        fan(W * 0.040f, H * 0.052f, 1f, 1f); fan(W * 0.960f, H * 0.052f, -1f, 1f)
+        fan(W * 0.040f, H * 0.948f, 1f, -1f); fan(W * 0.960f, H * 0.948f, -1f, -1f)
+        // stepped crest above org
+        for (i in 0..2) { val wdt = W * (0.20f - i * 0.05f); val y = H * (0.088f + i * 0.020f)
+            r.rect(W / 2 - wdt / 2, y, W / 2 + wdt / 2, y + H * 0.008f, r.accent, 240 - i * 35) }
+        r.diamond(W / 2, H * 0.165f, H * 0.011f, r.accent)
+        centred(r, orgY = 0.205f, divider = 2, titleCaps = true); stdFooter(r)
+        r.certId(W * 0.075f, H * 0.108f, r.accent)
     }
     private fun bauhaus(r: Ctx) { val W=r.W; val H=r.H
-        r.rect(0f,0f,W*0.20f,H,0xFF1D3557.toInt(),r.decorAlpha)
-        r.fill(0xFFE63946.toInt(),r.decorAlpha); r.c.drawCircle(W*0.10f,H*0.20f,H*0.105f,r.p)
-        r.fill(0xFFF4D35E.toInt(),r.decorAlpha); r.c.drawArc(RectF(W*0.015f,H*0.36f,W*0.185f,H*0.60f),180f,180f,true,r.p)
-        r.poly(listOf(W*0.03f to H*0.86f,W*0.17f to H*0.86f,W*0.10f to H*0.66f),0xFF2A9D8F.toInt(),r.decorAlpha)
-        r.rect(W*0.20f,0f,W*0.208f,H,r.accent)
-        centred(r,cx=W*0.605f,maxW=W*0.70f,head=r.sansB,body=r.sans,name=r.sansB,divider=0)
-        stdFooter(r,cx=W*0.605f,spread=0.24f,halfW=0.072f); r.certId(W*0.945f,H*0.09f,r.t.text,Paint.Align.RIGHT)
+        // bauhaus composition, refined scale: sidebar with circle / semicircle /
+        // triangle aligned on one axis, thin rules between
+        r.rect(0f, 0f, W * 0.185f, H, 0xFF1D3557.toInt(), r.decorAlpha)
+        r.rect(W * 0.185f, 0f, W * 0.192f, H, r.accent)
+        val ax = W * 0.0925f
+        r.fill(0xFFE63946.toInt(), r.decorAlpha); r.c.drawCircle(ax, H * 0.185f, H * 0.082f, r.p)
+        r.stroke(Color.WHITE, H * 0.0016f, 160); r.c.drawCircle(ax, H * 0.185f, H * 0.098f, r.p)
+        r.line(ax - W * 0.055f, H * 0.325f, ax + W * 0.055f, H * 0.325f, Color.WHITE, H * 0.0016f, 170)
+        r.fill(0xFFF4D35E.toInt(), r.decorAlpha)
+        r.c.drawArc(RectF(ax - H * 0.082f, H * 0.375f, ax + H * 0.082f, H * 0.539f), 180f, 180f, true, r.p)
+        r.line(ax - W * 0.055f, H * 0.600f, ax + W * 0.055f, H * 0.600f, Color.WHITE, H * 0.0016f, 170)
+        r.poly(listOf(ax - H * 0.082f to H * 0.815f, ax + H * 0.082f to H * 0.815f, ax to H * 0.655f),
+            0xFF2A9D8F.toInt(), r.decorAlpha)
+        r.diamond(ax, H * 0.895f, H * 0.010f, 0xFFF4D35E.toInt())
+        centred(r, cx = W * 0.600f, maxW = W * 0.70f, head = r.sansB, body = r.sans, name = r.sansB, divider = 0)
+        stdFooter(r, cx = W * 0.600f, spread = 0.24f, halfW = 0.072f)
+        r.certId(W * 0.945f, H * 0.09f, r.t.text, Paint.Align.RIGHT)
     }
     private fun corpHeader(r: Ctx) { val W=r.W; val H=r.H
-        r.rect(0f,0f,W,H*0.145f,r.t.primary,r.decorAlpha); r.rect(0f,H*0.145f,W,H*0.155f,r.accent)
-        r.logoAt(W*0.09f,H*0.072f,W*0.13f,H*0.085f,plate=Color.WHITE)
-        r.txt(r.d.org.uppercase(),W*0.54f,H*0.088f,H*0.034f,Color.WHITE,r.sansB,spacing=0.12f,maxW=W*0.72f)
-        for((x,y,sx,sy) in listOf(listOf(0.055f,0.205f,1f,1f),listOf(0.945f,0.205f,-1f,1f),listOf(0.055f,0.925f,1f,-1f),listOf(0.945f,0.925f,-1f,-1f))){
-            r.line(W*x,H*y,W*x+sx*W*0.055f,H*y,r.accent,H*0.005f); r.line(W*x,H*y,W*x,H*y+sy*H*0.075f,r.accent,H*0.005f) }
-        centred(r,orgY=0.225f,head=r.sansB,body=r.sans,name=r.sansB,divider=2,showOrg=false,gap=0.92f)
-        stdFooter(r); r.certId(W*0.075f,H*0.205f,r.t.text)
+        r.rect(0f, 0f, W, H * 0.140f, r.t.primary, r.decorAlpha)
+        r.rect(0f, H * 0.140f, W, H * 0.148f, r.accent)
+        r.logoAt(W * 0.095f, H * 0.070f, W * 0.13f, H * 0.082f, plate = Color.WHITE)
+        r.txt(r.d.org.uppercase(), W * 0.545f, H * 0.086f, H * 0.033f, Color.WHITE, r.sansB, spacing = 0.12f, maxW = W * 0.70f)
+        r.line(W * 0.050f, H * 0.205f, W * 0.098f, H * 0.205f, r.accent, H * 0.0042f)
+        r.line(W * 0.050f, H * 0.205f, W * 0.050f, H * 0.240f, r.accent, H * 0.0042f)
+        r.line(W * 0.950f, H * 0.205f, W * 0.902f, H * 0.205f, r.accent, H * 0.0042f)
+        r.line(W * 0.950f, H * 0.205f, W * 0.950f, H * 0.240f, r.accent, H * 0.0042f)
+        // bottom brackets only (top pair would collide with header band)
+        r.line(W * 0.050f, H * 0.930f, W * 0.098f, H * 0.930f, r.accent, H * 0.0042f)
+        r.line(W * 0.050f, H * 0.930f, W * 0.050f, H * 0.895f, r.accent, H * 0.0042f)
+        r.line(W * 0.950f, H * 0.930f, W * 0.902f, H * 0.930f, r.accent, H * 0.0042f)
+        r.line(W * 0.950f, H * 0.930f, W * 0.950f, H * 0.895f, r.accent, H * 0.0042f)
+        centred(r, orgY = 0.230f, head = r.sansB, body = r.sans, name = r.sansB, divider = 2, showOrg = false, gap = 0.92f)
+        stdFooter(r); r.certId(W * 0.075f, H * 0.205f, r.t.text)
     }
     private fun laurel(r: Ctx) { val W=r.W; val H=r.H
-        r.stroke(r.accent,H*0.0022f); r.c.drawRect(W*0.045f,H*0.058f,W*0.955f,H*0.942f,r.p)
-        for(side in listOf(-1f,1f)){ val cx=W/2+side*W*0.365f
-            r.stroke(r.t.primary,H*0.003f,210); r.c.drawArc(RectF(cx-H*0.16f,H*0.24f,cx+H*0.16f,H*0.76f),
-                if(side<0)110f else -70f,140f,false,r.p)
-            for(i in 0..8){ val a=(if(side<0)125f else 55f)+i*(if(side<0)14f else -14f)
-                val rad=Math.toRadians(a.toDouble()); val lx=cx+cos(rad).toFloat()*H*0.16f; val ly=H*0.50f+sin(rad).toFloat()*H*0.26f
-                r.leaf(lx,ly,H*0.062f,a+90f,if(i%2==0)r.accent else r.t.primary,235) } }
-        centred(r,maxW=W*0.66f,divider=3); stdFooter(r); r.certId(W*0.075f,H*0.105f,r.t.text)
+        r.frameDouble(0.042f, 0.056f, r.accent, r.t.primary, H * 0.0026f)
+        r.cornerSet(0.042f, 0.056f, r.t.primary, r.accent, H * 0.085f)
+        r.laurelBranch(W * 0.135f, H * 0.50f, -1f, r.t.primary, r.accent)
+        r.laurelBranch(W * 0.865f, H * 0.50f, 1f, r.t.primary, r.accent)
+        centred(r, maxW = W * 0.62f, divider = 3); stdFooter(r, spread = 0.24f)
+        r.certId(W * 0.075f, H * 0.105f, r.t.text)
     }
     private fun ribbonBanner(r: Ctx) { val W=r.W; val H=r.H
-        r.poly(listOf(W*0.18f to H*0.07f,W*0.82f to H*0.07f,W*0.82f to H*0.17f,W*0.18f to H*0.17f),r.t.primary,r.decorAlpha)
-        r.poly(listOf(W*0.18f to H*0.07f,W*0.115f to H*0.095f,W*0.145f to H*0.12f,W*0.115f to H*0.145f,W*0.18f to H*0.17f),r.mix(r.t.primary,Color.BLACK,0.3f),r.decorAlpha)
-        r.poly(listOf(W*0.82f to H*0.07f,W*0.885f to H*0.095f,W*0.855f to H*0.12f,W*0.885f to H*0.145f,W*0.82f to H*0.17f),r.mix(r.t.primary,Color.BLACK,0.3f),r.decorAlpha)
-        r.logoAt(W*0.255f,H*0.12f,W*0.09f,H*0.07f,plate=Color.WHITE)
-        r.txt(r.d.org.uppercase(),W*0.545f,H*0.132f,H*0.030f,Color.WHITE,r.sansB,spacing=0.10f,maxW=W*0.48f)
-        r.stroke(r.accent,H*0.002f); r.c.drawRect(W*0.05f,H*0.225f,W*0.95f,H*0.94f,r.p)
-        centred(r,orgY=0.255f,divider=1,showOrg=false,gap=0.90f); stdFooter(r); r.certId(W*0.075f,H*0.265f,r.t.text)
+        // folded ribbon with shaded tails + stitch lines, frame below
+        val y0 = H * 0.068f; val y1 = H * 0.168f
+        r.poly(listOf(W * 0.185f to y0, W * 0.125f to y0 + H * 0.022f, W * 0.152f to (y0 + y1) / 2,
+            W * 0.125f to y1 - H * 0.022f, W * 0.185f to y1), r.mix(r.t.primary, Color.BLACK, 0.32f), r.decorAlpha)
+        r.poly(listOf(W * 0.815f to y0, W * 0.875f to y0 + H * 0.022f, W * 0.848f to (y0 + y1) / 2,
+            W * 0.875f to y1 - H * 0.022f, W * 0.815f to y1), r.mix(r.t.primary, Color.BLACK, 0.32f), r.decorAlpha)
+        r.rect(W * 0.185f, y0, W * 0.815f, y1, r.t.primary, r.decorAlpha)
+        r.line(W * 0.185f, y0 + H * 0.010f, W * 0.815f, y0 + H * 0.010f, r.accent, H * 0.0022f, 220)
+        r.line(W * 0.185f, y1 - H * 0.010f, W * 0.815f, y1 - H * 0.010f, r.accent, H * 0.0022f, 220)
+        r.logoAt(W * 0.255f, (y0 + y1) / 2, W * 0.09f, H * 0.068f, plate = Color.WHITE)
+        r.txt(r.d.org.uppercase(), W * 0.550f, (y0 + y1) / 2 + H * 0.012f, H * 0.030f, Color.WHITE, r.sansB,
+            spacing = 0.10f, maxW = W * 0.47f)
+        r.frameDouble(0.050f, 0.225f, r.accent, r.t.primary, H * 0.0024f)
+        r.cornerOrnament(W * 0.050f, H * 0.950f, 1f, -1f, r.t.primary, r.accent, H * 0.085f)
+        r.cornerOrnament(W * 0.950f, H * 0.950f, -1f, -1f, r.t.primary, r.accent, H * 0.085f)
+        centred(r, orgY = 0.260f, divider = 1, showOrg = false, gap = 0.90f); stdFooter(r)
+        r.certId(W * 0.075f, H * 0.268f, r.t.text)
     }
     private fun prism(r: Ctx) { val W=r.W; val H=r.H
-        val cols=listOf(r.t.primary,r.accent,0xFF7C3AED.toInt(),0xFFF59E0B.toInt())
-        r.poly(listOf(0f to 0f,W*0.34f to 0f,0f to H*0.30f),cols[0],r.decorAlpha)
-        r.poly(listOf(0f to 0f,W*0.22f to 0f,0f to H*0.19f),cols[1],r.decorAlpha)
-        r.poly(listOf(W to H,W*0.66f to H,W to H*0.70f),cols[2],r.decorAlpha)
-        r.poly(listOf(W to H,W*0.78f to H,W to H*0.81f),cols[3],r.decorAlpha)
-        r.poly(listOf(W to 0f,W*0.86f to 0f,W to H*0.16f),cols[1],150)
-        r.poly(listOf(0f to H,W*0.14f to H,0f to H*0.84f),cols[3],150)
-        centred(r,head=r.sansB,body=r.sans,name=r.sansB,divider=2,pill=true); stdFooter(r)
-        r.certId(W*0.945f,H*0.09f,r.t.text,Paint.Align.RIGHT)
+        // faceted corner prisms: layered translucent triangles, small + precise
+        fun facet(sx: Float, sy: Float) {
+            val ox = if (sx > 0) 0f else W; val oy = if (sy > 0) 0f else H
+            val cols = listOf(r.t.primary, 0xFF7C3AED.toInt(), r.accent)
+            for (i in 0..2) {
+                val a = W * (0.205f - i * 0.052f); val b = H * (0.258f - i * 0.066f)
+                r.poly(listOf(ox to oy, ox + sx * a to oy, ox to oy + sy * b), cols[i], if (r.hasBg) 34 - i * 8 else if (i == 0) 255 else 205 - i * 25)
+            }
+            r.line(ox + sx * W * 0.205f, oy, ox, oy + sy * H * 0.258f, r.accent, H * 0.0026f, 230)
+        }
+        facet(1f, 1f); facet(-1f, -1f)
+        r.bracketSet(0.050f, 0.062f, r.t.primary, W * 0.040f, H * 0.0034f)
+        centred(r, head = r.sansB, body = r.sans, name = r.sansB, divider = 2, pill = true); stdFooter(r)
+        r.certId(W * 0.945f, H * 0.09f, r.t.text, Paint.Align.RIGHT)
     }
     private fun memphis(r: Ctx) { val W=r.W; val H=r.H
-        val cols=listOf(0xFFFF5D8F.toInt(),0xFF00B4D8.toInt(),0xFFF4D35E.toInt(),0xFF06D6A0.toInt())
-        for(i in 0..17){ val x=W*(0.045f+(i%6)*0.182f); val y=if(i<6)H*0.055f else if(i<12)H*0.945f else if(i%2==0)H*0.30f else H*0.70f
-            val xx=if(i>=12)(if(i%2==0)W*0.045f else W*0.955f) else x
-            when(i%4){0->{r.fill(cols[i%4]);r.c.drawCircle(xx,y,H*0.016f,r.p)}
-                1->r.diamond(xx,y,H*0.016f,cols[i%4])
-                2->{r.stroke(cols[i%4],H*0.005f);r.c.drawLine(xx-H*0.025f,y+H*0.018f,xx+H*0.025f,y-H*0.018f,r.p)}
-                else->{r.stroke(cols[i%4],H*0.004f);r.c.drawCircle(xx,y,H*0.020f,r.p)}} }
-        r.stroke(r.t.primary,H*0.0035f); r.c.drawRect(W*0.075f,H*0.095f,W*0.925f,H*0.905f,r.p)
-        centred(r,maxW=W*0.74f,head=r.sansB,body=r.sans,name=r.sansB,divider=0,pill=true,orgY=0.175f)
-        stdFooter(r,spread=0.25f); r.certId(W*0.10f,H*0.135f,r.t.text)
+        // memphis, disciplined: confetti only in the margin band, muted palette,
+        // exact grid positions outside the inner frame
+        val cols = listOf(0xFFD64570.toInt(), 0xFF1D7A8C.toInt(), 0xFFE0A526.toInt(), 0xFF2E8C6B.toInt())
+        r.stroke(r.t.primary, H * 0.0032f); r.c.drawRect(W * 0.078f, H * 0.098f, W * 0.922f, H * 0.902f, r.p)
+        r.stroke(r.accent, H * 0.0012f, 190); r.c.drawRect(W * 0.088f, H * 0.112f, W * 0.912f, H * 0.888f, r.p)
+        var idx = 0
+        fun confetti(x: Float, y: Float) {
+            when (idx % 4) {
+                0 -> { r.fill(cols[idx % 4]); r.c.drawCircle(x, y, H * 0.013f, r.p) }
+                1 -> r.diamond(x, y, H * 0.013f, cols[idx % 4])
+                2 -> { r.stroke(cols[idx % 4], H * 0.0042f); r.c.drawLine(x - H * 0.020f, y + H * 0.014f, x + H * 0.020f, y - H * 0.014f, r.p) }
+                else -> { r.stroke(cols[idx % 4], H * 0.0034f); r.c.drawCircle(x, y, H * 0.016f, r.p) }
+            }; idx++
+        }
+        for (i in 0..9) { confetti(W * (0.055f + i * 0.098f), H * 0.052f) }
+        for (i in 0..9) { confetti(W * (0.055f + i * 0.098f), H * 0.948f) }
+        for (i in 0..4) { confetti(W * 0.040f, H * (0.20f + i * 0.15f)); confetti(W * 0.960f, H * (0.20f + i * 0.15f)) }
+        centred(r, maxW = W * 0.72f, head = r.sansB, body = r.sans, name = r.sansB, divider = 0, pill = true, orgY = 0.175f)
+        stdFooter(r, spread = 0.24f); r.certId(W * 0.105f, H * 0.140f, r.t.text)
     }
     private fun blueprint(r: Ctx) { val W=r.W; val H=r.H
-        for(i in 1..23) r.line(W*i/24f,0f,W*i/24f,H,r.accent,H*0.0009f,42)
-        for(i in 1..16) r.line(0f,H*i/17f,W,H*i/17f,r.accent,H*0.0009f,42)
-        r.stroke(r.accent,H*0.003f); r.c.drawRect(W*0.045f,H*0.058f,W*0.955f,H*0.942f,r.p)
-        for((x,y) in listOf(0.045f to 0.058f,0.955f to 0.058f,0.045f to 0.942f,0.955f to 0.942f)){
-            r.fill(r.accent);r.c.drawCircle(W*x,H*y,H*0.008f,r.p) }
-        centred(r,head=r.monoB,body=r.sans,name=r.monoB,divider=2,titleCaps=true); stdFooter(r)
-        r.certId(W*0.075f,H*0.105f,r.accent)
+        for (i in 1..23) r.line(W * i / 24f, 0f, W * i / 24f, H, r.accent, H * 0.0009f, 36)
+        for (i in 1..16) r.line(0f, H * i / 17f, W, H * i / 17f, r.accent, H * 0.0009f, 36)
+        r.frameDouble(0.045f, 0.058f, r.accent, r.accent, H * 0.0028f)
+        // drafting registration marks at frame corners
+        for ((fx, fy) in listOf(0.045f to 0.058f, 0.955f to 0.058f, 0.045f to 0.942f, 0.955f to 0.942f)) {
+            r.stroke(r.accent, H * 0.002f); r.c.drawCircle(W * fx, H * fy, H * 0.013f, r.p)
+            r.line(W * fx - H * 0.020f, H * fy, W * fx + H * 0.020f, H * fy, r.accent, H * 0.0016f)
+            r.line(W * fx, H * fy - H * 0.020f, W * fx, H * fy + H * 0.020f, r.accent, H * 0.0016f)
+        }
+        centred(r, head = r.monoB, body = r.sans, name = r.monoB, divider = 2, titleCaps = true); stdFooter(r)
+        r.certId(W * 0.075f, H * 0.105f, r.accent)
     }
     private fun marble(r: Ctx) { val W=r.W; val H=r.H
-        val veins=listOf(listOf(0f to 0.18f,0.18f to 0.10f,0.34f to 0.16f,0.52f to 0.04f),
-            listOf(0.08f to 1f,0.24f to 0.82f,0.42f to 0.90f,0.62f to 0.78f),
-            listOf(1f to 0.28f,0.82f to 0.20f,0.68f to 0.30f,0.55f to 0.18f),
-            listOf(0.92f to 1f,0.78f to 0.84f,0.88f to 0.68f))
-        for((vi,pts) in veins.withIndex()){ val path=Path(); pts.forEachIndexed{i,(x,y)-> if(i==0)path.moveTo(W*x,H*y) else path.lineTo(W*x,H*y)}
-            r.stroke(if(vi%2==0)r.accent else 0xFFA8A29E.toInt(),H*(0.004f-vi*0.0005f),if(vi%2==0)95 else 70); r.c.drawPath(path,r.p) }
-        r.stroke(r.accent,H*0.0024f); r.c.drawRect(W*0.05f,H*0.065f,W*0.95f,H*0.935f,r.p)
-        r.stroke(r.t.primary,H*0.001f,140); r.c.drawRect(W*0.062f,H*0.080f,W*0.938f,H*0.920f,r.p)
-        centred(r,divider=3); stdFooter(r,wax=true); r.certId(W*0.08f,H*0.11f,r.t.text)
+        // soft marble: smooth bezier veins, low alpha, gold frame + corners
+        fun vein(pts: List<Pair<Float, Float>>, color: Int, wdt: Float, a: Int) {
+            val path = Path(); path.moveTo(W * pts[0].first, H * pts[0].second)
+            for (i in 1 until pts.size) {
+                val (x0, y0) = pts[i - 1]; val (x1, y1) = pts[i]
+                path.quadTo(W * x0, H * y0, W * (x0 + x1) / 2, H * (y0 + y1) / 2)
+            }
+            path.lineTo(W * pts.last().first, H * pts.last().second)
+            r.stroke(color, wdt, a); r.p.strokeCap = Paint.Cap.ROUND; r.c.drawPath(path, r.p); r.p.strokeCap = Paint.Cap.BUTT
+        }
+        vein(listOf(0f to 0.22f, 0.16f to 0.12f, 0.34f to 0.18f, 0.54f to 0.05f), 0xFFB8B0A4.toInt(), H * 0.005f, 80)
+        vein(listOf(0f to 0.30f, 0.20f to 0.20f, 0.40f to 0.26f), r.accent, H * 0.0022f, 75)
+        vein(listOf(1f to 0.34f, 0.84f to 0.24f, 0.70f to 0.34f, 0.58f to 0.22f), 0xFFB8B0A4.toInt(), H * 0.0045f, 75)
+        vein(listOf(0.06f to 1f, 0.24f to 0.84f, 0.44f to 0.92f, 0.64f to 0.80f), 0xFFB8B0A4.toInt(), H * 0.005f, 70)
+        vein(listOf(0.94f to 1f, 0.80f to 0.86f, 0.90f to 0.70f), r.accent, H * 0.0022f, 70)
+        r.frameDouble(0.048f, 0.062f, r.accent, r.t.primary, H * 0.0026f)
+        r.cornerSet(0.048f, 0.062f, r.t.primary, r.accent, H * 0.095f)
+        centred(r, divider = 3); stdFooter(r, wax = true); r.certId(W * 0.08f, H * 0.11f, r.t.text)
     }
     private fun watercolor(r: Ctx) { val W=r.W; val H=r.H
-        val cols=listOf(0xFFC4B5FD.toInt(),0xFFFBCFE8.toInt(),0xFFFDE68A.toInt(),0xFFA7F3D0.toInt())
-        for(i in 0..11){ val cx=if(i%2==0)W*(0.04f+(i/2)*0.035f) else W*(0.96f-(i/2)*0.035f)
-            val cy=if(i<6)H*(0.05f+i*0.025f) else H*(0.95f-(i-6)*0.025f)
-            r.fill(cols[i%4],if(r.hasBg)70 else 95); r.c.drawCircle(cx,cy,H*(0.075f+(i%3)*0.028f),r.p) }
-        centred(r,head=r.serifB,body=r.sans,name=r.serifB,divider=2,pill=true); stdFooter(r)
-        r.certId(W*0.075f,H*0.105f,r.t.text)
+        // watercolor washes confined to corners, layered translucent blobs
+        // with soft edges (concentric alpha), centre stays clean paper
+        val cols = listOf(0xFFC4B5FD.toInt(), 0xFFF9A8D4.toInt(), 0xFFFCD34D.toInt(), 0xFF6EE7B7.toInt())
+        fun wash(cx: Float, cy: Float, baseR: Float, color: Int) {
+            for (i in 3 downTo 0) {
+                r.fill(color, if (r.hasBg) 26 else 40)
+                r.c.drawCircle(cx + (i - 1.5f) * H * 0.012f, cy + (1.5f - i) * H * 0.010f,
+                    baseR * (0.55f + i * 0.20f), r.p)
+            }
+        }
+        wash(W * 0.045f, H * 0.045f, H * 0.17f, cols[0]); wash(W * 0.13f, H * 0.02f, H * 0.12f, cols[1])
+        wash(W * 0.955f, H * 0.055f, H * 0.15f, cols[2]); wash(W * 0.04f, H * 0.95f, H * 0.15f, cols[3])
+        wash(W * 0.96f, H * 0.95f, H * 0.17f, cols[0]); wash(W * 0.87f, H * 0.98f, H * 0.11f, cols[1])
+        r.bracketSet(0.055f, 0.070f, r.t.primary, W * 0.042f, H * 0.0032f)
+        centred(r, head = r.serifB, body = r.sans, name = r.serifB, divider = 2, pill = true); stdFooter(r)
+        r.certId(W * 0.075f, H * 0.105f, r.t.text)
     }
     private fun varsity(r: Ctx) { val W=r.W; val H=r.H
-        for((y,c) in listOf(0f to r.t.primary,0.045f to r.accent,0.955f to r.accent,1f to r.t.primary))
-            r.rect(0f,H*(y-0.022f),W,H*(y+0.022f),c,r.decorAlpha)
-        r.stroke(r.t.primary,H*0.0024f); r.c.drawRect(W*0.05f,H*0.085f,W*0.95f,H*0.915f,r.p)
-        r.fill(r.t.primary,r.decorAlpha); r.c.drawPath(r.shieldPath(W/2,H*0.105f,H*0.115f,H*0.135f),r.p)
-        r.stroke(r.accent,H*0.003f); r.c.drawPath(r.shieldPath(W/2,H*0.105f,H*0.115f,H*0.135f),r.p)
-        if(!r.logoAt(W/2,H*0.165f,W*0.07f,H*0.07f,plate=Color.WHITE)) r.star(W/2,H*0.165f,H*0.030f,Color.WHITE)
-        centred(r,orgY=0.275f,head=r.sansB,body=r.sans,name=r.serifB,divider=1,titleCaps=true,gap=0.88f)
-        stdFooter(r); r.certId(W*0.075f,H*0.115f,r.t.text)
+        // varsity stripes top/bottom with exact band heights + shield crest
+        r.rect(0f, 0f, W, H * 0.030f, r.t.primary, r.decorAlpha)
+        r.rect(0f, H * 0.030f, W, H * 0.042f, r.accent, r.decorAlpha)
+        r.rect(0f, H * 0.958f, W, H * 0.970f, r.accent, r.decorAlpha)
+        r.rect(0f, H * 0.970f, W, H, r.t.primary, r.decorAlpha)
+        r.frameDouble(0.050f, 0.082f, r.t.primary, r.accent, H * 0.0026f)
+        r.cornerSet(0.050f, 0.082f, r.t.primary, r.accent, H * 0.080f)
+        r.fill(r.t.primary, r.decorAlpha); r.c.drawPath(r.shieldPath(W / 2, H * 0.108f, H * 0.110f, H * 0.130f), r.p)
+        r.stroke(r.accent, H * 0.003f); r.c.drawPath(r.shieldPath(W / 2, H * 0.108f, H * 0.110f, H * 0.130f), r.p)
+        r.stroke(Color.WHITE, H * 0.0014f, 190); r.c.drawPath(r.shieldPath(W / 2, H * 0.117f, H * 0.094f, H * 0.113f), r.p)
+        if (!r.logoAt(W / 2, H * 0.168f, W * 0.068f, H * 0.068f, plate = Color.WHITE)) r.star(W / 2, H * 0.168f, H * 0.029f, Color.WHITE)
+        centred(r, orgY = 0.278f, head = r.sansB, body = r.sans, name = r.serifB, divider = 1, titleCaps = true, gap = 0.88f)
+        stdFooter(r); r.certId(W * 0.075f, H * 0.118f, r.t.text)
     }
     private fun portico(r: Ctx) { val W=r.W; val H=r.H
-        r.poly(listOf(W*0.16f to H*0.16f,W*0.84f to H*0.16f,W/2 to H*0.045f),r.t.primary,r.decorAlpha)
-        r.rect(W*0.14f,H*0.16f,W*0.86f,H*0.185f,r.accent)
-        for(side in listOf(0.105f,0.895f)){ r.rect(W*(side-0.028f),H*0.20f,W*(side+0.028f),H*0.90f,r.mix(r.t.bg,r.t.primary,0.18f),r.decorAlpha)
-            for(i in 0..3) r.line(W*(side-0.018f+i*0.012f),H*0.22f,W*(side-0.018f+i*0.012f),H*0.88f,r.t.primary,H*0.0014f,130)
-            r.rect(W*(side-0.04f),H*0.19f,W*(side+0.04f),H*0.215f,r.accent); r.rect(W*(side-0.04f),H*0.885f,W*(side+0.04f),H*0.91f,r.accent) }
-        r.logoAt(W/2,H*0.115f,W*0.10f,H*0.06f,plate=Color.WHITE)
-        centred(r,maxW=W*0.62f,orgY=0.225f,divider=3,titleCaps=true,gap=0.90f); stdFooter(r,spread=0.23f)
-        r.certId(W*0.16f,H*0.215f,r.t.text)
+        // classical portico: pediment, entablature, fluted columns with
+        // capital + base, all on exact verticals
+        r.poly(listOf(W * 0.175f to H * 0.155f, W * 0.825f to H * 0.155f, W / 2 to H * 0.048f),
+            r.mix(r.t.bg, r.t.primary, 0.16f), r.decorAlpha)
+        r.stroke(r.accent, H * 0.0034f)
+        r.c.drawLine(W * 0.175f, H * 0.155f, W / 2, H * 0.048f, r.p)
+        r.c.drawLine(W / 2, H * 0.048f, W * 0.825f, H * 0.155f, r.p)
+        r.rect(W * 0.155f, H * 0.155f, W * 0.845f, H * 0.180f, r.accent, r.decorAlpha)
+        r.rect(W * 0.155f, H * 0.180f, W * 0.845f, H * 0.188f, r.t.primary, 200)
+        r.diamond(W / 2, H * 0.112f, H * 0.013f, r.accent)
+        for (side in listOf(0.115f, 0.885f)) {
+            val cx = W * side; val cw = W * 0.026f
+            r.rect(cx - cw, H * 0.205f, cx + cw, H * 0.885f, r.mix(r.t.bg, r.t.primary, 0.13f), r.decorAlpha)
+            for (i in -2..2) r.line(cx + i * cw * 0.36f, H * 0.225f, cx + i * cw * 0.36f, H * 0.865f,
+                r.t.primary, H * 0.0013f, 120)
+            r.rect(cx - cw * 1.35f, H * 0.188f, cx + cw * 1.35f, H * 0.205f, r.accent, r.decorAlpha)
+            r.rect(cx - cw * 1.35f, H * 0.885f, cx + cw * 1.35f, H * 0.902f, r.accent, r.decorAlpha)
+            r.rect(cx - cw * 1.55f, H * 0.902f, cx + cw * 1.55f, H * 0.914f, r.t.primary, 210)
+        }
+        r.line(W * 0.155f, H * 0.914f, W * 0.845f, H * 0.914f, r.t.primary, H * 0.0026f, 200)
+        r.logoAt(W / 2, H * 0.112f, W * 0.09f, H * 0.055f, plate = Color.WHITE)
+        centred(r, maxW = W * 0.62f, orgY = 0.228f, divider = 3, titleCaps = true, gap = 0.90f)
+        stdFooter(r, spread = 0.23f); r.certId(W * 0.165f, H * 0.218f, r.t.text)
     }
     private fun ticket(r: Ctx) { val W=r.W; val H=r.H
-        r.stroke(r.t.primary,H*0.003f); r.c.drawRoundRect(RectF(W*0.04f,H*0.06f,W*0.96f,H*0.94f),H*0.035f,H*0.035f,r.p)
-        r.rect(W*0.78f,H*0.06f,W*0.96f,H*0.94f,r.mix(r.t.bg,r.accent,0.20f),r.decorAlpha)
-        var y=H*0.085f; while(y<H*0.925f){ r.line(W*0.78f,y,W*0.78f,y+H*0.022f,r.t.primary,H*0.003f,190); y+=H*0.042f }
-        for(cy in listOf(H*0.06f,H*0.94f)){ r.fill(r.t.bg); r.c.drawCircle(W*0.78f,cy,H*0.028f,r.p)
-            r.stroke(r.t.primary,H*0.0024f); r.c.drawArc(RectF(W*0.78f-H*0.028f,cy-H*0.028f,W*0.78f+H*0.028f,cy+H*0.028f),if(cy<H/2)0f else 180f,180f,false,r.p) }
-        centred(r,cx=W*0.41f,maxW=W*0.62f,head=r.sansB,body=r.sans,name=r.serifB,divider=2)
-        stdFooter(r,cx=W*0.41f,spread=0.20f,halfW=0.064f)
-        r.seal(W*0.87f,H*0.30f,H*0.055f,r.accent,r.t.primary,Color.WHITE,ribbon=r.t.primary)
-        r.c.save(); r.c.translate(W*0.87f,H*0.62f); r.c.rotate(-90f)
-        r.txt("VERIFIED CREDENTIAL",0f,0f,H*0.020f,r.t.primary,r.sansB,spacing=0.22f,maxW=H*0.42f); r.c.restore()
-        r.txt(r.d.certId,W*0.87f,H*0.875f,H*0.019f,r.t.text,r.sansB,maxW=W*0.15f)
-        r.txt(r.d.date,W*0.87f,H*0.905f,H*0.016f,r.t.text,r.sans,maxW=W*0.15f,a=210)
+        // credential ticket: rounded frame, perforated stub, punch notches
+        r.stroke(r.t.primary, H * 0.0032f)
+        r.c.drawRoundRect(RectF(W * 0.040f, H * 0.060f, W * 0.960f, H * 0.940f), H * 0.032f, H * 0.032f, r.p)
+        r.stroke(r.accent, H * 0.0012f, 190)
+        r.c.drawRoundRect(RectF(W * 0.052f, H * 0.074f, W * 0.948f, H * 0.926f), H * 0.026f, H * 0.026f, r.p)
+        // stub tint clipped inside frame right section
+        r.c.save(); val clip = Path()
+        clip.addRoundRect(RectF(W * 0.040f, H * 0.060f, W * 0.960f, H * 0.940f), H * 0.032f, H * 0.032f, Path.Direction.CW)
+        r.c.clipPath(clip)
+        r.rect(W * 0.785f, H * 0.060f, W * 0.960f, H * 0.940f, r.mix(r.t.bg, r.accent, 0.18f), r.decorAlpha)
+        r.c.restore()
+        var y = H * 0.088f
+        while (y < H * 0.920f) { r.line(W * 0.785f, y, W * 0.785f, y + H * 0.020f, r.t.primary, H * 0.003f, 200); y += H * 0.040f }
+        for (cy in listOf(H * 0.060f, H * 0.940f)) {
+            r.fill(r.t.bg); r.c.drawCircle(W * 0.785f, cy, H * 0.026f, r.p)
+            r.stroke(r.t.primary, H * 0.0026f)
+            r.c.drawArc(RectF(W * 0.785f - H * 0.026f, cy - H * 0.026f, W * 0.785f + H * 0.026f, cy + H * 0.026f),
+                if (cy < H / 2) 0f else 180f, 180f, false, r.p)
+        }
+        centred(r, cx = W * 0.412f, maxW = W * 0.62f, head = r.sansB, body = r.sans, name = r.serifB, divider = 2)
+        stdFooter(r, cx = W * 0.412f, spread = 0.20f, halfW = 0.064f)
+        r.seal(W * 0.872f, H * 0.295f, H * 0.054f, r.accent, r.t.primary, Color.WHITE, ribbon = r.t.primary)
+        r.c.save(); r.c.translate(W * 0.872f, H * 0.615f); r.c.rotate(-90f)
+        r.txt("VERIFIED CREDENTIAL", 0f, 0f, H * 0.020f, r.t.primary, r.sansB, spacing = 0.22f, maxW = H * 0.42f); r.c.restore()
+        r.txt(r.d.certId, W * 0.872f, H * 0.872f, H * 0.019f, r.t.text, r.sansB, maxW = W * 0.15f)
+        r.txt(r.d.date, W * 0.872f, H * 0.902f, H * 0.016f, r.t.text, r.sans, maxW = W * 0.15f, a = 210)
     }
     private fun hexagon(r: Ctx) { val W=r.W; val H=r.H
-        fun hex(cx:Float,cy:Float,rad:Float):Path{val p=Path();for(i in 0..5){val a=Math.toRadians((60*i-30).toDouble());val x=cx+cos(a).toFloat()*rad;val y=cy+sin(a).toFloat()*rad;if(i==0)p.moveTo(x,y)else p.lineTo(x,y)};p.close();return p}
-        r.fill(r.t.primary,r.decorAlpha); r.c.drawPath(hex(W*0.17f,H*0.42f,H*0.30f),r.p)
-        r.stroke(r.accent,H*0.004f); r.c.drawPath(hex(W*0.17f,H*0.42f,H*0.265f),r.p)
-        r.fill(r.accent,160); r.c.drawPath(hex(W*0.17f,H*0.82f,H*0.11f),r.p)
-        if(!r.logoAt(W*0.17f,H*0.36f,W*0.13f,H*0.13f,plate=Color.WHITE)) r.star(W*0.17f,H*0.36f,H*0.065f,Color.WHITE)
-        r.txt("VERIFIED",W*0.17f,H*0.545f,H*0.021f,Color.WHITE,r.sansB,spacing=0.24f)
-        centred(r,cx=W*0.625f,maxW=W*0.62f,head=r.sansB,body=r.sans,name=r.sansB,divider=2,pill=true)
-        stdFooter(r,cx=W*0.625f,spread=0.21f,halfW=0.068f); r.certId(W*0.945f,H*0.09f,r.t.text,Paint.Align.RIGHT)
+        // hex medallion sidebar: nested hexagons, small satellite hex outline
+        fun hex(cx: Float, cy: Float, rad: Float): Path { val p = Path()
+            for (i in 0..5) { val a = Math.toRadians((60 * i - 30).toDouble())
+                val x = cx + cos(a).toFloat() * rad; val y = cy + sin(a).toFloat() * rad
+                if (i == 0) p.moveTo(x, y) else p.lineTo(x, y) }; p.close(); return p }
+        r.rect(0f, 0f, W * 0.335f, H, r.mix(r.t.bg, r.t.primary, 0.10f), r.decorAlpha)
+        r.line(W * 0.335f, 0f, W * 0.335f, H, r.accent, H * 0.003f, 200)
+        r.fill(r.t.primary, r.decorAlpha); r.c.drawPath(hex(W * 0.167f, H * 0.40f, H * 0.235f), r.p)
+        r.stroke(r.accent, H * 0.0036f); r.c.drawPath(hex(W * 0.167f, H * 0.40f, H * 0.205f), r.p)
+        r.stroke(Color.WHITE, H * 0.0014f, 170); r.c.drawPath(hex(W * 0.167f, H * 0.40f, H * 0.178f), r.p)
+        if (!r.logoAt(W * 0.167f, H * 0.345f, W * 0.12f, H * 0.12f, plate = Color.WHITE))
+            r.star(W * 0.167f, H * 0.345f, H * 0.058f, Color.WHITE)
+        r.txt("VERIFIED", W * 0.167f, H * 0.505f, H * 0.020f, Color.WHITE, r.sansB, spacing = 0.26f)
+        r.stroke(r.accent, H * 0.0028f, 220); r.c.drawPath(hex(W * 0.167f, H * 0.775f, H * 0.085f), r.p)
+        r.fill(r.accent, 200); r.c.drawPath(hex(W * 0.167f, H * 0.775f, H * 0.038f), r.p)
+        centred(r, cx = W * 0.665f, maxW = W * 0.58f, head = r.sansB, body = r.sans, name = r.sansB, divider = 2, pill = true)
+        stdFooter(r, cx = W * 0.665f, spread = 0.195f, halfW = 0.064f)
+        r.certId(W * 0.945f, H * 0.09f, r.t.text, Paint.Align.RIGHT)
     }
     private fun isometric(r: Ctx) { val W=r.W; val H=r.H
-        fun cube(cx:Float,cy:Float,s:Float,c1:Int,c2:Int,c3:Int){
-            r.poly(listOf(cx to cy-s,cx+s to cy-s*0.5f,cx to cy,cx-s to cy-s*0.5f),c1,r.decorAlpha)
-            r.poly(listOf(cx-s to cy-s*0.5f,cx to cy,cx to cy+s,cx-s to cy+s*0.5f),c2,r.decorAlpha)
-            r.poly(listOf(cx+s to cy-s*0.5f,cx to cy,cx to cy+s,cx+s to cy+s*0.5f),c3,r.decorAlpha) }
-        cube(W*0.92f,H*0.85f,H*0.075f,0xFF5EEAD4.toInt(),r.t.primary,0xFF115E59.toInt())
-        cube(W*0.83f,H*0.93f,H*0.050f,0xFFFDE68A.toInt(),r.accent,0xFFB45309.toInt())
-        cube(W*0.93f,H*0.58f,H*0.060f,0xFFBAE6FD.toInt(),0xFF0284C7.toInt(),0xFF075985.toInt())
-        r.line(W*0.06f,H*0.07f,W*0.94f,H*0.07f,r.t.primary,H*0.003f)
-        centred(r,cx=W*0.46f,maxW=W*0.74f,head=r.sansB,body=r.sans,name=r.sansB,divider=2)
-        stdFooter(r,cx=W*0.44f,spread=0.24f,halfW=0.072f); r.certId(W*0.06f,H*0.105f,r.t.text)
+        // isometric steps: ascending platform bars bottom-right, precise edges
+        val baseY = H * 0.945f
+        for (i in 0..3) {
+            val x0 = W * (0.745f + i * 0.054f); val top = H * (0.885f - i * 0.052f)
+            val wdt = W * 0.052f; val depth = H * 0.022f
+            r.poly(listOf(x0 to top, x0 + wdt to top, x0 + wdt + depth * 0.7f to top - depth, x0 + depth * 0.7f to top - depth),
+                r.mix(r.t.primary, Color.WHITE, 0.45f), r.decorAlpha)
+            r.rect(x0, top, x0 + wdt, baseY, if (i % 2 == 0) r.t.primary else r.accent, r.decorAlpha)
+            r.poly(listOf(x0 + wdt to top, x0 + wdt + depth * 0.7f to top - depth,
+                x0 + wdt + depth * 0.7f to baseY - depth, x0 + wdt to baseY),
+                r.mix(if (i % 2 == 0) r.t.primary else r.accent, Color.BLACK, 0.28f), r.decorAlpha)
+        }
+        r.line(W * 0.06f, H * 0.07f, W * 0.94f, H * 0.07f, r.t.primary, H * 0.003f)
+        r.line(W * 0.06f, H * 0.082f, W * 0.94f, H * 0.082f, r.accent, H * 0.0014f, 180)
+        r.bracketSet(0.055f, 0.925f, r.t.primary, W * 0.040f, H * 0.0034f)
+        centred(r, cx = W * 0.44f, maxW = W * 0.72f, head = r.sansB, body = r.sans, name = r.sansB, divider = 2)
+        stdFooter(r, cx = W * 0.42f, spread = 0.23f, halfW = 0.070f); r.certId(W * 0.06f, H * 0.108f, r.t.text)
     }
     private fun chalkboard(r: Ctx) { val W=r.W; val H=r.H
-        r.stroke(Color.WHITE,H*0.003f,220); r.c.drawRect(W*0.045f,H*0.06f,W*0.955f,H*0.94f,r.p)
-        r.stroke(r.accent,H*0.0014f,190); r.c.drawRect(W*0.058f,H*0.076f,W*0.942f,H*0.924f,r.p)
-        for(i in 0..26){ val x=W*(0.07f+i*0.033f); r.fill(Color.WHITE,55); r.c.drawCircle(x,H*(0.10f+(i%3)*0.012f),H*0.0028f,r.p) }
-        r.txt("★  ★  ★",W/2,H*0.105f,H*0.022f,r.accent,r.sansB,spacing=0.3f)
-        centred(r,orgY=0.175f,divider=2); stdFooter(r); r.certId(W*0.08f,H*0.115f,Color.WHITE)
+        // chalkboard: double chalk frame, corner stars, fine dust texture
+        r.stroke(Color.WHITE, H * 0.0032f, 225); r.c.drawRect(W * 0.045f, H * 0.060f, W * 0.955f, H * 0.940f, r.p)
+        r.stroke(r.accent, H * 0.0014f, 195); r.c.drawRect(W * 0.058f, H * 0.076f, W * 0.942f, H * 0.924f, r.p)
+        for ((fx, fy) in listOf(0.045f to 0.060f, 0.955f to 0.060f, 0.045f to 0.940f, 0.955f to 0.940f)) {
+            r.fill(r.t.bg); r.c.drawCircle(W * fx, H * fy, H * 0.018f, r.p)
+            r.star(W * fx, H * fy, H * 0.014f, r.accent)
+        }
+        for (i in 0..40) { val x = W * (0.07f + (i * 37 % 86) / 100f); val y = H * (0.09f + (i * 53 % 82) / 100f)
+            r.fill(Color.WHITE, 26); r.c.drawCircle(x, y, H * 0.0026f, r.p) }
+        centred(r, orgY = 0.160f, divider = 2); stdFooter(r); r.certId(W * 0.08f, H * 0.115f, Color.WHITE)
     }
     private fun riso(r: Ctx) { val W=r.W; val H=r.H
-        r.fill(r.t.primary,if(r.hasBg)120 else 190); r.c.drawCircle(W*0.06f,H*0.08f,H*0.20f,r.p)
-        r.fill(r.accent,if(r.hasBg)120 else 175); r.c.drawCircle(W*0.11f,H*0.13f,H*0.17f,r.p)
-        r.fill(r.accent,if(r.hasBg)110 else 165); r.c.drawCircle(W*0.96f,H*0.92f,H*0.22f,r.p)
-        r.fill(r.t.primary,if(r.hasBg)110 else 175); r.c.drawCircle(W*0.90f,H*0.86f,H*0.18f,r.p)
-        for(row in 0..5) for(col in 0..7){ r.fill(r.t.primary,90); r.c.drawCircle(W*(0.82f+col*0.020f),H*(0.08f+row*0.032f),H*0.0045f,r.p) }
-        centred(r,head=r.sansB,body=r.sans,name=r.sansB,divider=0,pill=true); stdFooter(r)
-        r.certId(W*0.945f,H*0.30f,r.t.text,Paint.Align.RIGHT)
+        // riso print: offset registration circles in corners only, halftone
+        // dot field top-right, everything else clean
+        fun reg(cx: Float, cy: Float, rad: Float) {
+            r.stroke(r.t.primary, H * 0.004f, if (r.hasBg) 130 else 200); r.c.drawCircle(cx, cy, rad, r.p)
+            r.stroke(r.accent, H * 0.004f, if (r.hasBg) 130 else 200)
+            r.c.drawCircle(cx + H * 0.016f, cy + H * 0.012f, rad, r.p)
+        }
+        reg(W * 0.065f, H * 0.085f, H * 0.052f)
+        reg(W * 0.935f, H * 0.915f, H * 0.052f)
+        for (row in 0..4) for (col in 0..6) {
+            r.fill(r.t.primary, 80)
+            r.c.drawCircle(W * (0.835f + col * 0.019f), H * (0.075f + row * 0.030f), H * 0.0042f, r.p)
+        }
+        r.bracketSet(0.060f, 0.078f, r.t.primary, W * 0.040f, H * 0.0036f)
+        centred(r, head = r.sansB, body = r.sans, name = r.sansB, divider = 0, pill = true); stdFooter(r)
+        r.certId(W * 0.945f, H * 0.28f, r.t.text, Paint.Align.RIGHT)
     }
     private fun mountain(r: Ctx) { val W=r.W; val H=r.H
-        r.fill(r.accent,235); r.c.drawCircle(W*0.84f,H*0.16f,H*0.065f,r.p)
-        r.stroke(r.accent,H*0.003f,170); r.c.drawCircle(W*0.84f,H*0.16f,H*0.088f,r.p)
-        r.poly(listOf(0f to H,0f to H*0.88f,W*0.22f to H*0.76f,W*0.42f to H*0.89f,W*0.62f to H*0.78f,W*0.82f to H*0.90f,W to H*0.82f,W to H),0xFF7DD3FC.toInt(),r.decorAlpha)
-        r.poly(listOf(0f to H,0f to H*0.94f,W*0.28f to H*0.85f,W*0.52f to H*0.95f,W*0.76f to H*0.87f,W to H*0.93f,W to H),r.t.primary,r.decorAlpha)
-        centred(r,orgY=0.135f,head=r.sansB,body=r.sans,name=r.serifB,divider=2,gap=0.92f)
-        stdFooter(r,lineY=0.775f); r.certId(W*0.06f,H*0.09f,r.t.text)
+        // layered ridgelines with snow caps, sun disc top-right, clean sky
+        r.fill(r.accent, 240); r.c.drawCircle(W * 0.845f, H * 0.155f, H * 0.052f, r.p)
+        r.stroke(r.accent, H * 0.0026f, 170); r.c.drawCircle(W * 0.845f, H * 0.155f, H * 0.072f, r.p)
+        fun ridge(pts: List<Pair<Float, Float>>, color: Int, a: Int) {
+            val path = Path(); path.moveTo(0f, H)
+            pts.forEach { (x, y) -> path.lineTo(W * x, H * y) }
+            path.lineTo(W, H); path.close(); r.fill(color, minOf(a, r.decorAlpha)); r.c.drawPath(path, r.p)
+        }
+        ridge(listOf(0f to 0.90f, 0.20f to 0.78f, 0.40f to 0.90f, 0.60f to 0.80f, 0.80f to 0.91f, 1f to 0.84f),
+            r.mix(r.t.primary, Color.WHITE, 0.55f), 220)
+        ridge(listOf(0f to 0.96f, 0.26f to 0.86f, 0.50f to 0.96f, 0.74f to 0.88f, 1f to 0.95f), r.t.primary, 255)
+        // snow caps on front peaks
+        for ((px, py) in listOf(0.26f to 0.86f, 0.74f to 0.88f))
+            r.poly(listOf(W * (px - 0.022f) to H * (py + 0.028f), W * px to H * py, W * (px + 0.022f) to H * (py + 0.028f),
+                W * (px + 0.008f) to H * (py + 0.020f), W * px to H * (py + 0.032f), W * (px - 0.008f) to H * (py + 0.020f)),
+                Color.WHITE, 240)
+        r.bracketSet(0.050f, 0.068f, r.t.primary, W * 0.042f, H * 0.0036f)
+        centred(r, orgY = 0.135f, head = r.sansB, body = r.sans, name = r.serifB, divider = 2, gap = 0.92f)
+        stdFooter(r, lineY = 0.775f); r.certId(W * 0.06f, H * 0.09f, r.t.text)
     }
     private fun circuit(r: Ctx) { val W=r.W; val H=r.H
-        r.stroke(r.accent,H*0.0024f,200); r.c.drawRect(W*0.04f,H*0.055f,W*0.96f,H*0.945f,r.p)
-        for(i in 0..6){ val y=H*(0.14f+i*0.12f); val x0=W*0.74f; val x1=W*(0.86f+(i%3)*0.035f)
-            r.line(x0,y,x1,y,r.accent,H*0.0026f,190); r.line(x1,y,x1,y+H*0.055f,r.accent,H*0.0026f,190)
-            r.fill(r.accent); r.c.drawCircle(x1,y+H*0.055f,H*0.009f,r.p)
-            r.stroke(r.accent,H*0.002f,170); r.c.drawCircle(x0,y,H*0.012f,r.p) }
-        centred(r,cx=W*0.43f,maxW=W*0.68f,head=r.monoB,body=r.sans,name=r.sansB,divider=2,pill=true)
-        stdFooter(r,cx=W*0.43f,spread=0.23f,halfW=0.070f); r.certId(W*0.065f,H*0.095f,r.accent)
+        r.frameDouble(0.040f, 0.055f, r.accent, r.accent, H * 0.0026f)
+        // circuit traces right side: orthogonal runs, pads, one chip outline
+        for (i in 0..5) { val y = H * (0.16f + i * 0.125f); val x0 = W * 0.755f; val x1 = W * (0.855f + (i % 3) * 0.030f)
+            r.line(x0, y, x1, y, r.accent, H * 0.0026f, 195)
+            r.line(x1, y, x1, y + H * 0.052f, r.accent, H * 0.0026f, 195)
+            r.fill(r.accent); r.c.drawCircle(x1, y + H * 0.052f, H * 0.0085f, r.p)
+            r.stroke(r.accent, H * 0.002f, 180); r.c.drawCircle(x0, y, H * 0.011f, r.p) }
+        r.stroke(r.accent, H * 0.0026f, 220)
+        r.c.drawRoundRect(RectF(W * 0.815f, H * 0.440f, W * 0.905f, H * 0.560f), H * 0.010f, H * 0.010f, r.p)
+        r.fill(r.accent); r.c.drawCircle(W * 0.838f, H * 0.465f, H * 0.007f, r.p)
+        centred(r, cx = W * 0.425f, maxW = W * 0.66f, head = r.monoB, body = r.sans, name = r.sansB, divider = 2, pill = true)
+        stdFooter(r, cx = W * 0.425f, spread = 0.225f, halfW = 0.068f); r.certId(W * 0.065f, H * 0.095f, r.accent)
     }
     private fun patchwork(r: Ctx) { val W=r.W; val H=r.H
-        val cols=listOf(0xFFDC2626.toInt(),0xFFF59E0B.toInt(),0xFF059669.toInt(),0xFF2563EB.toInt(),0xFF7C3AED.toInt(),0xFFDB2777.toInt()); val pa=if(r.hasBg)55 else 255
-        val sw=W/24f; val sh=H/17f
-        for(i in 0..23){ r.rect(i*sw,0f,(i+1)*sw,sh*0.72f,cols[i%6],pa); r.rect(i*sw,H-sh*0.72f,(i+1)*sw,H,cols[(i+4)%6],pa) }
-        for(i in 1..15){ r.rect(0f,i*sh,sw*0.72f,(i+1)*sh,cols[(i+1)%6],pa); r.rect(W-sw*0.72f,i*sh,W,(i+1)*sh,cols[(i+4)%6],pa) }
-        centred(r,orgY=0.165f,divider=2,pill=true); stdFooter(r); r.certId(W*0.075f,H*0.105f,r.t.text)
+        // woven border: muted jewel segments, thin band, white keyline inside
+        val cols = listOf(0xFF9B2C3D.toInt(), 0xFFC07A1E.toInt(), 0xFF1E6B52.toInt(),
+            0xFF24507E.toInt(), 0xFF5B3A8E.toInt(), 0xFFA63D63.toInt())
+        val pa = if (r.hasBg) 70 else 255
+        val band = H * 0.026f; val seg = W / 28f
+        for (i in 0..27) { r.rect(i * seg, 0f, (i + 1) * seg, band, cols[i % 6], pa)
+            r.rect(i * seg, H - band, (i + 1) * seg, H, cols[(i + 3) % 6], pa) }
+        val segY = (H - band * 2) / 20f
+        for (i in 0..19) { r.rect(0f, band + i * segY, band * 0.78f, band + (i + 1) * segY, cols[(i + 2) % 6], pa)
+            r.rect(W - band * 0.78f, band + i * segY, W, band + (i + 1) * segY, cols[(i + 5) % 6], pa) }
+        r.stroke(r.t.primary, H * 0.0016f, 200)
+        r.c.drawRect(band * 0.78f + H * 0.008f, band + H * 0.008f, W - band * 0.78f - H * 0.008f, H - band - H * 0.008f, r.p)
+        centred(r, orgY = 0.160f, divider = 2, pill = true); stdFooter(r)
+        r.certId(W * 0.075f, H * 0.105f, r.t.text)
     }
     private fun astrolabe(r: Ctx) { val W=r.W; val H=r.H
-        for(i in 0..5){ r.stroke(r.accent,H*0.0018f,150-i*16); r.c.drawCircle(W/2,H*0.48f,H*(0.16f+i*0.075f),r.p) }
-        for(i in 0..47){ val a=Math.toRadians(i*7.5); val r1=H*0.515f; val r2=H*(if(i%4==0)0.555f else 0.535f)
-            r.line(W/2+cos(a).toFloat()*r1,H*0.48f+sin(a).toFloat()*r1,W/2+cos(a).toFloat()*r2,H*0.48f+sin(a).toFloat()*r2,r.accent,H*0.0018f,170) }
-        r.star(W*0.14f,H*0.16f,H*0.020f,r.accent); r.star(W*0.86f,H*0.20f,H*0.015f,r.accent); r.star(W*0.82f,H*0.78f,H*0.018f,r.accent)
-        centred(r,divider=2,titleCaps=true); stdFooter(r); r.certId(W*0.07f,H*0.10f,r.accent)
+        // astrolabe: fine concentric rings + degree ticks behind text, frame
+        r.frameDouble(0.042f, 0.056f, r.accent, r.accent, H * 0.0024f)
+        r.cornerSet(0.042f, 0.056f, r.accent, r.accent, H * 0.080f)
+        for (i in 0..4) { r.stroke(r.accent, H * 0.0016f, 105 - i * 14)
+            r.c.drawCircle(W / 2, H * 0.50f, H * (0.17f + i * 0.072f), r.p) }
+        for (i in 0..71) { val a = Math.toRadians(i * 5.0)
+            val r1 = H * 0.458f; val r2 = H * (if (i % 6 == 0) 0.492f else 0.474f)
+            r.line(W / 2 + cos(a).toFloat() * r1, H * 0.50f + sin(a).toFloat() * r1,
+                W / 2 + cos(a).toFloat() * r2, H * 0.50f + sin(a).toFloat() * r2, r.accent, H * 0.0016f, 130) }
+        r.star(W * 0.135f, H * 0.165f, H * 0.016f, r.accent)
+        r.star(W * 0.865f, H * 0.205f, H * 0.012f, r.accent)
+        centred(r, divider = 2, titleCaps = true); stdFooter(r); r.certId(W * 0.07f, H * 0.10f, r.accent)
     }
     private fun brushstroke(r: Ctx) { val W=r.W; val H=r.H
-        fun brush(x0:Float,y0:Float,x1:Float,y1:Float,wdt:Float,c:Int,a:Int){
-            r.stroke(c,wdt,a); r.p.strokeCap=Paint.Cap.ROUND; r.c.drawLine(x0,y0,x1,y1,r.p); r.p.strokeCap=Paint.Cap.BUTT }
-        brush(-W*0.03f,H*0.16f,W*0.42f,H*0.035f,H*0.075f,r.accent,225)
-        brush(-W*0.02f,H*0.23f,W*0.30f,H*0.12f,H*0.045f,r.t.primary,210)
-        brush(W*1.03f,H*0.92f,W*0.72f,H*1.0f,H*0.065f,r.t.primary,225)
-        brush(W*1.02f,H*0.87f,W*0.80f,H*0.95f,H*0.040f,r.accent,210)
-        centred(r,head=r.sansB,body=r.sans,name=r.serifB,divider=0,pill=true); stdFooter(r)
-        r.certId(W*0.945f,H*0.09f,r.t.text,Paint.Align.RIGHT)
+        // tapered brush strokes in two corners, layered alpha, clean centre
+        fun brush(x0: Float, y0: Float, x1: Float, y1: Float, wdt: Float, c: Int, a: Int) {
+            for (i in 0..2) {
+                r.stroke(c, wdt * (1f - i * 0.26f), a - i * 45); r.p.strokeCap = Paint.Cap.ROUND
+                r.c.drawLine(x0 + i * H * 0.010f, y0 + i * H * 0.008f, x1, y1, r.p)
+            }
+            r.p.strokeCap = Paint.Cap.BUTT
+        }
+        brush(-W * 0.02f, H * 0.135f, W * 0.30f, H * 0.045f, H * 0.040f, r.accent, 210)
+        brush(-W * 0.02f, H * 0.195f, W * 0.22f, H * 0.115f, H * 0.026f, r.t.primary, 195)
+        brush(W * 1.02f, H * 0.915f, W * 0.78f, H * 0.995f, H * 0.038f, r.t.primary, 210)
+        brush(W * 1.02f, H * 0.860f, W * 0.84f, H * 0.925f, H * 0.024f, r.accent, 195)
+        r.bracketSet(0.055f, 0.070f, r.t.primary, W * 0.040f, H * 0.0034f)
+        centred(r, head = r.sansB, body = r.sans, name = r.serifB, divider = 0, pill = true); stdFooter(r)
+        r.certId(W * 0.945f, H * 0.09f, r.t.text, Paint.Align.RIGHT)
     }
     private fun chevron(r: Ctx) { val W=r.W; val H=r.H
-        for(row in 0..2){ val y=H*(0.045f+row*0.045f); val c=listOf(r.t.primary,r.accent,0xFF38BDF8.toInt())[row]
-            for(i in 0..7){ val x=W*(0.06f+i*0.125f); r.poly(listOf(x to y+H*0.035f,x+W*0.055f to y,x+W*0.11f to y+H*0.035f,x+W*0.11f to y+H*0.055f,x+W*0.055f to y+H*0.020f,x to y+H*0.055f),c,r.decorAlpha) } }
-        for(row in 0..2){ val y=H*(0.895f+row*0.036f); val c=listOf(0xFF38BDF8.toInt(),r.accent,r.t.primary)[row]
-            for(i in 0..7){ val x=W*(0.06f+i*0.125f); r.poly(listOf(x to y,x+W*0.055f to y+H*0.035f,x+W*0.11f to y,x+W*0.11f to y+H*0.020f,x+W*0.055f to y+H*0.055f,x to y+H*0.020f),c,r.decorAlpha) } }
-        centred(r,orgY=0.205f,head=r.sansB,body=r.sans,name=r.sansB,divider=2,gap=0.90f)
-        stdFooter(r,lineY=0.800f); r.certId(W*0.06f,H*0.185f,r.t.text)
+        // fine line chevrons in top/bottom bands only, exact repeat pitch
+        fun band(y: Float, dir: Float) {
+            val cols = listOf(r.t.primary, r.accent, 0xFF38BDF8.toInt())
+            for (row in 0..2) {
+                val yy = y + dir * row * H * 0.030f
+                r.stroke(cols[row], H * 0.0055f, 235 - row * 30); r.p.strokeCap = Paint.Cap.SQUARE
+                val path = Path(); val n = 16; val step = W * 0.92f / n
+                for (i in 0..n) { val x = W * 0.04f + i * step
+                    val py = yy + if (i % 2 == 0) 0f else dir * H * 0.026f
+                    if (i == 0) path.moveTo(x, py) else path.lineTo(x, py) }
+                r.c.drawPath(path, r.p); r.p.strokeCap = Paint.Cap.BUTT
+            }
+        }
+        band(H * 0.045f, 1f); band(H * 0.955f, -1f)
+        centred(r, orgY = 0.190f, head = r.sansB, body = r.sans, name = r.sansB, divider = 2, gap = 0.92f)
+        stdFooter(r, lineY = 0.805f); r.certId(W * 0.06f, H * 0.175f, r.t.text)
     }
     private fun archWindow(r: Ctx) { val W=r.W; val H=r.H
-        val path=Path(); path.moveTo(W*0.16f,H*0.94f); path.lineTo(W*0.16f,H*0.38f)
-        path.arcTo(RectF(W*0.16f,H*0.04f,W*0.84f,H*0.72f),180f,180f); path.lineTo(W*0.84f,H*0.94f)
-        r.stroke(r.accent,H*0.006f); r.c.drawPath(path,r.p)
-        val inner=Path(); inner.moveTo(W*0.185f,H*0.94f); inner.lineTo(W*0.185f,H*0.38f)
-        inner.arcTo(RectF(W*0.185f,H*0.065f,W*0.815f,H*0.695f),180f,180f); inner.lineTo(W*0.815f,H*0.94f)
-        r.stroke(r.t.primary,H*0.0018f,180); r.c.drawPath(inner,r.p)
-        r.diamond(W/2,H*0.075f,H*0.014f,r.accent)
-        centred(r,maxW=W*0.58f,orgY=0.175f,divider=3,gap=0.92f); stdFooter(r,spread=0.22f,halfW=0.068f)
-        r.certId(W*0.06f,H*0.09f,r.t.text)
+        // double arch window, keystone diamond, sill line at base
+        fun arch(inset: Float, top: Float): Path { val path = Path()
+            path.moveTo(W * inset, H * 0.94f); path.lineTo(W * inset, H * 0.40f)
+            path.arcTo(RectF(W * inset, H * top, W * (1 - inset), H * (top + 0.66f)), 180f, 180f)
+            path.lineTo(W * (1 - inset), H * 0.94f); return path }
+        r.stroke(r.accent, H * 0.0055f); r.c.drawPath(arch(0.165f, 0.045f), r.p)
+        r.stroke(r.t.primary, H * 0.0016f, 190); r.c.drawPath(arch(0.188f, 0.068f), r.p)
+        r.line(W * 0.135f, H * 0.94f, W * 0.865f, H * 0.94f, r.accent, H * 0.004f)
+        r.diamond(W / 2, H * 0.062f, H * 0.013f, r.accent)
+        r.diamond(W * 0.165f, H * 0.94f, H * 0.008f, r.t.primary)
+        r.diamond(W * 0.835f, H * 0.94f, H * 0.008f, r.t.primary)
+        centred(r, maxW = W * 0.56f, orgY = 0.180f, divider = 3, gap = 0.92f)
+        stdFooter(r, spread = 0.215f, halfW = 0.066f); r.certId(W * 0.06f, H * 0.09f, r.t.text)
     }
     private fun splitDuo(r: Ctx) { val W=r.W; val H=r.H
-        r.rect(0f,0f,W*0.36f,H,r.t.primary,r.decorAlpha); r.rect(W*0.36f,0f,W*0.368f,H,r.accent)
-        r.txt((r.d.org.firstOrNull() ?: 'C').toString().uppercase(),W*0.18f,H*0.34f,H*0.24f,r.accent,r.serifB,a=235)
-        if(!r.logoAt(W*0.18f,H*0.52f,W*0.20f,H*0.11f,plate=Color.WHITE)){ r.stroke(r.accent,H*0.003f); r.c.drawCircle(W*0.18f,H*0.52f,H*0.055f,r.p); r.star(W*0.18f,H*0.52f,H*0.032f,r.accent) }
-        r.txt("CERTIFICATE",W*0.18f,H*0.70f,H*0.026f,Color.WHITE,r.sansB,spacing=0.30f,maxW=W*0.30f)
-        r.txt("OF EXCELLENCE",W*0.18f,H*0.74f,H*0.020f,r.accent,r.sansB,spacing=0.30f,maxW=W*0.30f)
-        r.seal(W*0.18f,H*0.86f,H*0.048f,r.accent,0xFF713F12.toInt(),Color.WHITE,ribbon=0xFF7F1D1D.toInt())
-        centred(r,cx=W*0.685f,maxW=W*0.54f,head=r.sansB,body=r.sans,name=r.serifB,divider=2)
-        stdFooter(r,cx=W*0.685f,spread=0.17f,halfW=0.062f); r.certId(W*0.945f,H*0.09f,r.t.text,Paint.Align.RIGHT)
+        // split panel: monogram, ring seal mark, vertical caption, gold rule
+        r.rect(0f, 0f, W * 0.345f, H, r.t.primary, r.decorAlpha)
+        r.rect(W * 0.345f, 0f, W * 0.352f, H, r.accent)
+        r.stroke(Color.WHITE, H * 0.0014f, 110); r.c.drawRect(W * 0.022f, H * 0.038f, W * 0.323f, H * 0.962f, r.p)
+        r.txt((r.d.org.firstOrNull() ?: 'C').toString().uppercase(), W * 0.172f, H * 0.325f, H * 0.205f, r.accent, r.serifB, a = 240)
+        r.line(W * 0.105f, H * 0.375f, W * 0.240f, H * 0.375f, r.accent, H * 0.0022f, 220)
+        if (!r.logoAt(W * 0.172f, H * 0.475f, W * 0.19f, H * 0.10f, plate = Color.WHITE)) {
+            r.stroke(r.accent, H * 0.003f); r.c.drawCircle(W * 0.172f, H * 0.475f, H * 0.052f, r.p)
+            r.stroke(r.accent, H * 0.0014f, 180); r.c.drawCircle(W * 0.172f, H * 0.475f, H * 0.042f, r.p)
+            r.star(W * 0.172f, H * 0.475f, H * 0.028f, r.accent)
+        }
+        r.txt("CERTIFICATE", W * 0.172f, H * 0.645f, H * 0.025f, Color.WHITE, r.sansB, spacing = 0.30f, maxW = W * 0.29f)
+        r.txt("OF EXCELLENCE", W * 0.172f, H * 0.683f, H * 0.019f, r.accent, r.sansB, spacing = 0.30f, maxW = W * 0.29f)
+        r.seal(W * 0.172f, H * 0.835f, H * 0.046f, r.accent, 0xFF713F12.toInt(), Color.WHITE, ribbon = 0xFF7F1D1D.toInt())
+        centred(r, cx = W * 0.678f, maxW = W * 0.53f, head = r.sansB, body = r.sans, name = r.serifB, divider = 2)
+        stdFooter(r, cx = W * 0.678f, spread = 0.165f, halfW = 0.060f)
+        r.certId(W * 0.945f, H * 0.09f, r.t.text, Paint.Align.RIGHT)
     }
     private fun topo(r: Ctx) { val W=r.W; val H=r.H
-        for((cx,cy) in listOf(W*0.02f to H*0.02f,W*0.98f to H*0.98f,W*0.96f to H*0.08f))
-            for(i in 0..6){ r.stroke(if(i%2==0)r.accent else r.t.primary,H*0.0018f,150-i*14)
-                r.c.drawOval(RectF(cx-H*(0.08f+i*0.055f),cy-H*(0.055f+i*0.038f),cx+H*(0.08f+i*0.055f),cy+H*(0.055f+i*0.038f)),r.p) }
-        r.stroke(r.t.primary,H*0.002f,170); r.c.drawRect(W*0.055f,H*0.068f,W*0.945f,H*0.932f,r.p)
-        centred(r,head=r.sansB,body=r.sans,name=r.serifB,divider=2,pill=true); stdFooter(r)
-        r.certId(W*0.075f,H*0.105f,r.t.text)
+        // topographic contours in corners, fine alpha, framed centre
+        for ((cx, cy) in listOf(W * 0.0f to H * 0.0f, W * 1.0f to H * 1.0f))
+            for (i in 0..6) { r.stroke(if (i % 2 == 0) r.accent else r.t.primary, H * 0.0017f, 135 - i * 13)
+                r.c.drawOval(RectF(cx - H * (0.09f + i * 0.058f), cy - H * (0.062f + i * 0.040f),
+                    cx + H * (0.09f + i * 0.058f), cy + H * (0.062f + i * 0.040f)), r.p) }
+        r.frameDouble(0.052f, 0.066f, r.t.primary, r.accent, H * 0.0024f)
+        r.cornerSet(0.052f, 0.066f, r.t.primary, r.accent, H * 0.080f)
+        centred(r, head = r.sansB, body = r.sans, name = r.serifB, divider = 2, pill = true); stdFooter(r)
+        r.certId(W * 0.075f, H * 0.105f, r.t.text)
     }
     private fun starburst(r: Ctx) { val W=r.W; val H=r.H
-        for(i in 0..23){ val a=Math.toRadians(i*15.0); val a2=Math.toRadians(i*15.0+7.5)
-            r.poly(listOf(W/2 to H*0.02f,W/2+cos(a).toFloat()*W*0.62f to H*0.02f+sin(a).toFloat()*W*0.62f,
-                W/2+cos(a2).toFloat()*W*0.62f to H*0.02f+sin(a2).toFloat()*W*0.62f),
-                if(i%2==0)r.accent else Color.WHITE,if(i%2==0)42 else 20) }
-        r.stroke(r.accent,H*0.0026f,210); r.c.drawRect(W*0.045f,H*0.058f,W*0.955f,H*0.942f,r.p)
-        r.star(W/2,H*0.085f,H*0.030f,r.accent)
-        centred(r,orgY=0.155f,head=r.sansB,body=r.sans,name=r.serifB,divider=2,pill=true); stdFooter(r)
-        r.certId(W*0.07f,H*0.10f,r.accent)
+        // subtle sunburst from top-centre, very low alpha, gold frame
+        for (i in 0..35) { val a = Math.toRadians(i * 10.0); val a2 = Math.toRadians(i * 10.0 + 5.0)
+            r.poly(listOf(W / 2 to -H * 0.05f,
+                W / 2 + cos(a).toFloat() * W * 0.70f to -H * 0.05f + sin(a).toFloat() * W * 0.70f,
+                W / 2 + cos(a2).toFloat() * W * 0.70f to -H * 0.05f + sin(a2).toFloat() * W * 0.70f),
+                if (i % 2 == 0) r.accent else Color.WHITE, if (i % 2 == 0) 19 else 9) }
+        r.frameDouble(0.045f, 0.058f, r.accent, r.accent, H * 0.0026f)
+        r.cornerSet(0.045f, 0.058f, r.accent, r.accent, H * 0.080f)
+        r.star(W / 2, H * 0.095f, H * 0.026f, r.accent)
+        centred(r, orgY = 0.160f, head = r.sansB, body = r.sans, name = r.serifB, divider = 2, pill = true)
+        stdFooter(r); r.certId(W * 0.07f, H * 0.10f, r.accent)
     }
     private fun editorial(r: Ctx) { val W=r.W; val H=r.H
-        r.line(W*0.06f,H*0.075f,W*0.94f,H*0.075f,r.t.text,H*0.006f)
-        r.line(W*0.06f,H*0.088f,W*0.94f,H*0.088f,r.accent,H*0.002f)
-        r.txt("ISSUE 01",W*0.06f,H*0.065f,H*0.018f,r.accent,r.sansB,Paint.Align.LEFT,spacing=0.22f)
-        r.txt(r.d.date.uppercase(),W*0.94f,H*0.065f,H*0.018f,r.t.text,r.sansB,Paint.Align.RIGHT,spacing=0.12f,maxW=W*0.30f)
-        r.line(W*0.20f,H*0.13f,W*0.20f,H*0.82f,r.t.text,H*0.0014f,120)
-        r.line(W*0.80f,H*0.13f,W*0.80f,H*0.82f,r.t.text,H*0.0014f,120)
-        r.c.save(); r.c.translate(W*0.115f,H*0.48f); r.c.rotate(-90f)
-        r.txt("ACHIEVEMENT · EXCELLENCE · RECOGNITION",0f,0f,H*0.018f,r.t.text,r.sansB,spacing=0.24f,maxW=H*0.62f); r.c.restore()
-        r.txt("No.",W*0.885f,H*0.24f,H*0.026f,r.accent,r.serifB)
-        r.txt("01",W*0.885f,H*0.34f,H*0.085f,r.t.text,r.serifB)
-        centred(r,maxW=W*0.54f,orgY=0.145f,head=r.serifB,body=r.sans,name=r.serifB,divider=0,titleCaps=true)
-        stdFooter(r,spread=0.25f); r.certId(W*0.06f,H*0.925f,r.t.text)
+        // editorial grid: masthead rules, column hairlines, issue number
+        r.line(W * 0.06f, H * 0.078f, W * 0.94f, H * 0.078f, r.t.text, H * 0.006f)
+        r.line(W * 0.06f, H * 0.091f, W * 0.94f, H * 0.091f, r.accent, H * 0.002f)
+        r.txt("ISSUE 01", W * 0.06f, H * 0.066f, H * 0.018f, r.accent, r.sansB, Paint.Align.LEFT, spacing = 0.22f)
+        r.txt(r.d.date.uppercase(), W * 0.94f, H * 0.066f, H * 0.018f, r.t.text, r.sansB, Paint.Align.RIGHT,
+            spacing = 0.12f, maxW = W * 0.30f)
+        r.line(W * 0.205f, H * 0.135f, W * 0.205f, H * 0.815f, r.t.text, H * 0.0013f, 110)
+        r.line(W * 0.795f, H * 0.135f, W * 0.795f, H * 0.815f, r.t.text, H * 0.0013f, 110)
+        r.c.save(); r.c.translate(W * 0.118f, H * 0.48f); r.c.rotate(-90f)
+        r.txt("ACHIEVEMENT · EXCELLENCE · RECOGNITION", 0f, 0f, H * 0.018f, r.t.text, r.sansB, spacing = 0.24f, maxW = H * 0.62f)
+        r.c.restore()
+        r.txt("No.", W * 0.882f, H * 0.235f, H * 0.026f, r.accent, r.serifB)
+        r.txt("01", W * 0.882f, H * 0.335f, H * 0.082f, r.t.text, r.serifB)
+        r.line(W * 0.835f, H * 0.365f, W * 0.930f, H * 0.365f, r.accent, H * 0.0026f)
+        centred(r, maxW = W * 0.53f, orgY = 0.150f, head = r.serifB, body = r.sans, name = r.serifB, divider = 0, titleCaps = true)
+        stdFooter(r, spread = 0.24f); r.certId(W * 0.06f, H * 0.925f, r.t.text)
     }
 
 }

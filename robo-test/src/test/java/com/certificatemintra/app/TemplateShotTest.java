@@ -11,7 +11,7 @@ public class TemplateShotTest {
       String[] badges={"gold","navy","emerald","red","gold"};
       Bitmap badge = android.graphics.BitmapFactory.decodeFile("/home/hatch/workspace/certificatemintra-app/native/assets/badge-"+badges[i%badges.length]+".png");
       Bitmap b = CertRenderer.INSTANCE.render(d, Templates.INSTANCE.getAll().get(i), null, null, null, 0, null, 1754, 1240, badge);
-      File f = new File("/home/hatch/workspace/certificatemintra-app/qa/templates-v3/template-"+(i+1)+"-"+Templates.INSTANCE.getAll().get(i).getName().replace(' ','-')+".png");
+      File f = new File("/home/hatch/workspace/certificatemintra-app/qa/templates-v5/template-"+(i+1)+"-"+Templates.INSTANCE.getAll().get(i).getName().replace(' ','-')+".png");
       try(FileOutputStream o=new FileOutputStream(f)){ b.compress(Bitmap.CompressFormat.PNG,100,o); }
       System.out.println(f.getName()+" "+f.length());
     }
@@ -151,7 +151,7 @@ public class TemplateShotTest {
     int rp=multi.getPixel((int)(1754*0.84),(int)(1240*0.11));
     if(android.graphics.Color.red(lp)<200||android.graphics.Color.blue(rp)<200)
       throw new AssertionError("multi-logo placement wrong "+Integer.toHexString(lp)+" "+Integer.toHexString(rp));
-    File mf=new File("/home/hatch/workspace/certificatemintra-app/qa/templates-v3/multi-logo-bg-position.png");
+    File mf=new File("/home/hatch/workspace/certificatemintra-app/qa/templates-v5/multi-logo-bg-position.png");
     mf.getParentFile().mkdirs();
     try(FileOutputStream o=new FileOutputStream(mf)){ CertRenderer.INSTANCE.render(d,Templates.INSTANCE.getAll().get(13),null,null,null,0,null,1754,1240,null,bgImg,0.30f,logos,new BgTransform(0.15f,0.85f,1.8f)).compress(Bitmap.CompressFormat.PNG,100,o); }
     System.out.println("v3 bg focal/zoom + multi-logo placement PASS");

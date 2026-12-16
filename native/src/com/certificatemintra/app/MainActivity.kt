@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * CertificateMitra v4.0 — premium programmatic UI (no Compose).
+ * CertificateMitra v5.0 — premium programmatic UI (no Compose).
  * Four screens behind a bottom navigation bar: Home / Templates / Editor / Batch.
  * All v1 behaviour is preserved: fields, PNG-only signatures, logo, single
  * PNG/PDF download, Excel/CSV batch (demo + upload + ZIP/PDF), badge, font, accent.
@@ -88,7 +88,6 @@ class MainActivity : Activity() {
     private var dragTextMode = false
     private var printReady = false
     private var autoId = true
-    private var darkMode = false
     private var batchWarnings: List<String> = emptyList()
     private val undoStack = mutableListOf<String>()
     private val redoStack = mutableListOf<String>()
@@ -213,14 +212,6 @@ class MainActivity : Activity() {
                        click: () -> Unit): LinearLayout {
         val (bgColors, fg, stroke) = when {
             !enabled -> Triple(intArrayOf(0xFFEAECF0.toInt(), 0xFFEAECF0.toInt()), 0xFF475467.toInt(), 0xFFD0D5DD.toInt())
-            darkMode && style == BtnStyle.PRIMARY -> Triple(
-                intArrayOf(0xFF2F4A7A.toInt(), 0xFF1B2A45.toInt()), Color.WHITE, 0xFF5B7BB0.toInt())
-            darkMode && style == BtnStyle.SECONDARY -> Triple(
-                intArrayOf(0xFF1B2A45.toInt(), 0xFF1B2A45.toInt()), Color.WHITE, 0xFF5B7BB0.toInt())
-            darkMode && style == BtnStyle.TONAL -> Triple(
-                intArrayOf(goldTint, goldTint), 0xFFE3C766.toInt(), gold)
-            darkMode && style == BtnStyle.DANGER -> Triple(
-                intArrayOf(0xFF3A1414.toInt(), 0xFF3A1414.toInt()), 0xFFFCA5A5.toInt(), red)
             style == BtnStyle.PRIMARY -> Triple(intArrayOf(navy2, navy), Color.WHITE, navy)
             style == BtnStyle.GOLD -> Triple(intArrayOf(0xFFE3C766.toInt(), gold), 0xFF0B1F3A.toInt(), 0xFF8A6D10.toInt())
             style == BtnStyle.SECONDARY -> Triple(intArrayOf(Color.WHITE, Color.WHITE), navy, 0xFF98A2B3.toInt())
@@ -490,7 +481,7 @@ class MainActivity : Activity() {
                 .apply { gravity = Gravity.CENTER_HORIZONTAL }
         })
         splash.addView(col)
-        splash.addView(tv("v4.0", 12f, faint, true).apply {
+        splash.addView(tv("v5.0", 12f, faint, true).apply {
             gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
                 .apply { setMargins(0, 0, 0, dp(28)) }
@@ -501,13 +492,12 @@ class MainActivity : Activity() {
     // ================= scaffold =================
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        darkMode = prefs().getBoolean("dark", false)
-        if (darkMode) applyDarkPalette()
+        prefs().edit().remove("dark").apply() // v5: dark mode removed
         loadCustomFontFromDisk()
         window.statusBarColor = bg
-        window.navigationBarColor = if (darkMode) 0xFF10151F.toInt() else Color.WHITE
+        window.navigationBarColor = Color.WHITE
         @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = if (darkMode) 0 else
+        window.decorView.systemUiVisibility =
             View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
 
         val root = vCol().apply { setBackgroundColor(bg) }
@@ -571,22 +561,13 @@ class MainActivity : Activity() {
 
     private fun prefs() = getSharedPreferences("certificatemintra", MODE_PRIVATE)
 
-    private fun applyDarkPalette() {
-        navy = 0xFFF2F5FA.toInt(); navy2 = 0xFF1B2A45.toInt()
-        gold = 0xFFC9A227.toInt(); goldDeep = 0xFFE3C766.toInt()
-        goldTint = 0xFF2A2410.toInt(); bg = 0xFF0D1220.toInt()
-        cardBg = 0xFF161E30.toInt(); ink = 0xFFF2F5FA.toInt()
-        muted = 0xFFB9C4D6.toInt(); faint = 0xFF93A3BA.toInt()
-        border = 0xFF2C3A55.toInt(); fieldBg = 0xFF101828.toInt()
-    }
-
     private fun topBar(): LinearLayout {
         val bar = hRow().apply {
             setPadding(dp(16), dp(14), dp(16), dp(10))
             setBackgroundColor(bg)
         }
         val names = vCol().apply { layoutParams = lp(0, -2, weight = 1f) }
-        val wordmark = if (darkMode) null else assetBitmap("logo-wordmark.png")
+        val wordmark = assetBitmap("logo-wordmark.png")
         if (wordmark != null) {
             names.addView(ImageView(this).apply {
                 setImageBitmap(wordmark); scaleType = ImageView.ScaleType.FIT_START
@@ -600,7 +581,7 @@ class MainActivity : Activity() {
             setPadding(dp(2), dp(3), 0, 0)
         })
         bar.addView(names)
-        bar.addView(pill("v4.0", goldTint, goldDeep))
+        bar.addView(pill("v5.0", goldTint, goldDeep))
         return bar
     }
 
@@ -836,7 +817,7 @@ class MainActivity : Activity() {
         }
         col.addView(how)
 
-        col.addView(tv("CertificateMitra v4.0 · Original template designs · Your data never leaves this device",
+        col.addView(tv("CertificateMitra v5.0 · Original template designs · Your data never leaves this device",
             11.5f, faint, lineMul = 1.4f).apply {
             gravity = Gravity.CENTER; setPadding(dp(28), dp(14), dp(28), 0)
         })
@@ -2021,7 +2002,7 @@ class MainActivity : Activity() {
         actionsCard.addView(batchActions)
         col.addView(actionsCard)
 
-        col.addView(tv("CertificateMitra v4.0 · Batch files are processed on this device only",
+        col.addView(tv("CertificateMitra v5.0 · Batch files are processed on this device only",
             11.5f, faint).apply {
             gravity = Gravity.CENTER; setPadding(dp(24), dp(14), dp(24), 0)
         })
@@ -2743,7 +2724,7 @@ class MainActivity : Activity() {
     private fun buildMore(): View {
         val col = vCol().apply { setPadding(0, dp(4), 0, dp(26)) }
         screenTitle(col, "More", "Profiles, history & verify",
-            "Saved organizations, issued certificates, QR verification, backup and appearance.")
+            "Saved organizations, issued certificates, QR verification and backup.")
         moreCol = vCol()
         col.addView(moreCol)
         rebuildMore()
@@ -2753,15 +2734,6 @@ class MainActivity : Activity() {
     private fun rebuildMore() {
         if (!::moreCol.isInitialized) return
         moreCol.removeAllViews()
-        // appearance
-        val appearance = card()
-        sectionHead(appearance, "Appearance", "Dark mode")
-        appearance.addView(toggleRow("Dark mode", "Easier on the eyes at night. Applies to the whole app.",
-            darkMode) {
-            prefs().edit().putBoolean("dark", !darkMode).apply()
-            recreate()
-        })
-        moreCol.addView(appearance)
         // profiles
         val profiles = card()
         sectionHead(profiles, "Organization profiles", "Save once, reuse forever",
@@ -2876,7 +2848,7 @@ class MainActivity : Activity() {
         }.apply { layoutParams = lp(0, dp(48), weight = 1f, l = 6) })
         backup.addView(backupRow)
         moreCol.addView(backup)
-        moreCol.addView(tv("CertificateMitra v4.0 · 40 templates · QR verify · Profiles · History",
+        moreCol.addView(tv("CertificateMitra v5.0 · 40 templates · QR verify · Profiles · History",
             11.5f, faint).apply {
             gravity = Gravity.CENTER; setPadding(dp(24), dp(14), dp(24), 0)
         })

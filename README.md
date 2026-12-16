@@ -2,7 +2,7 @@
 
 Professional certificate generator for organizations — Android, native Kotlin.
 
-- 12 structurally distinct original templates (sidebar, Swiss poster, diagonal, wave, sunset arc, dark luxury, academic crest and more)
+- 40 premium original templates, redesigned in v5.0: precise double-rule frames, engineered corner ornaments, restrained palettes, refined seals (sidebar, Swiss poster, diagonal, wave, arch, crest and more)
 - Premium v2 UI: Home / Templates / Editor / Batch bottom navigation, template gallery with search + categories
 - Single certificate: PNG / PDF download
 - Batch from Excel (.xlsx) / CSV: ZIP of PNGs or multi-page PDF
@@ -12,8 +12,13 @@ Professional certificate generator for organizations — Android, native Kotlin.
 - Demo batch Excel/CSV included in app and website
 - On-device only, no account
 
-## v4.0
-QR verification + in-app verify, organization profiles, history/re-download, custom font + Bengali/Hindi, per-field text drag/size, watermark text/image, print-ready A4 bleed/crop PDF, WhatsApp/email share per recipient, duplicate warnings, auto ID sequence, undo/redo, favourites/recent, batch progress+cancel, expiry, dark mode, backup/restore. Edge fixes: file-size caps, background parse/decode, unclosed-quote and formula-cell warnings, unique blank IDs, saved state/draft.
+## v5.0
+
+All 40 templates redesigned premium/professional (corner geometry perfected, dummy shapes removed); dark mode removed completely.
+
+## v4.0 features
+
+QR verification + in-app verify, organization profiles, history/re-download, custom font + Bengali/Hindi, per-field text drag/size, watermark text/image, print-ready A4 bleed/crop PDF, WhatsApp/email share per recipient, duplicate warnings, auto ID sequence, undo/redo, favourites/recent, batch progress+cancel, expiry, backup/restore. Edge fixes: file-size caps, background parse/decode, unclosed-quote and formula-cell warnings, unique blank IDs, saved state/draft.
 
 ## v3.0 templates and placement controls
 
@@ -33,4 +38,4 @@ QR verification + in-app verify, organization profiles, history/re-download, cus
 `bash native/build.sh` (manual aapt2 + Kotlin + d8 toolchain, no Gradle)
 `bash robo-test/run.sh` renders all 40 templates and tests Excel/CSV parsing (including Excel BOM CSV and real Excel date cells).
 
-Version: 4.0
+Version: 5.0

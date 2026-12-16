@@ -22,7 +22,7 @@ import java.util.*;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = 34, qualifiers = "w390dp-h844dp-xhdpi")
 public class UiShotTest {
-  static final String OUT = "/home/hatch/workspace/certificatemintra-app/qa/ui-v40/";
+  static final String OUT = "/home/hatch/workspace/certificatemintra-app/qa/ui-v50/";
   Activity a;
 
   View find(View v, String desc) {
