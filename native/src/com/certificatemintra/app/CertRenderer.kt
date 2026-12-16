@@ -411,15 +411,32 @@ object CertRenderer {
     /** User background photo: full-bleed centre-crop over the template base
      *  colour, alpha = chosen opacity. Layout, decorations and text draw on
      *  top, so preview / PNG / PDF / batch all honour it identically. */
+    /** Exact centre-crop source rectangle for CSS-style `cover`: the crop
+     *  has the certificate aspect ratio, so drawing it into (0,0,W,H)
+     *  fills every edge with no gap, letterbox or distortion. */
+    fun coverSourceRect(imgW: Int, imgH: Int, destW: Int, destH: Int): Rect {
+        require(imgW > 0 && imgH > 0 && destW > 0 && destH > 0)
+        val imgAspect = imgW.toDouble() / imgH
+        val destAspect = destW.toDouble() / destH
+        return if (imgAspect > destAspect) {
+            val cropW = (imgH * destAspect).toInt().coerceIn(1, imgW)
+            val left = (imgW - cropW) / 2
+            Rect(left, 0, left + cropW, imgH)
+        } else {
+            val cropH = (imgW / destAspect).toInt().coerceIn(1, imgH)
+            val top = (imgH - cropH) / 2
+            Rect(0, top, imgW, top + cropH)
+        }
+    }
+
     private fun drawBackground(r: Ctx) {
         val img = r.bgImage ?: return
         val alpha = (r.bgOpacity.coerceIn(0f, 1f) * 255).toInt()
-        if (alpha <= 0) return
-        val scale = max(r.W / img.width, r.H / img.height)
-        val dw = img.width * scale; val dh = img.height * scale
-        val x0 = (r.W - dw) / 2; val y0 = (r.H - dh) / 2
+        if (alpha <= 0 || img.width <= 0 || img.height <= 0) return
+        val src = coverSourceRect(img.width, img.height, r.w, r.h)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { this.alpha = alpha }
-        r.c.drawBitmap(img, null, RectF(x0, y0, x0 + dw, y0 + dh), paint)
+        // Destination is the complete certificate, edge to edge.
+        r.c.drawBitmap(img, src, Rect(0, 0, r.w, r.h), paint)
     }
 
     // ---------------------------------------------------------------- 0

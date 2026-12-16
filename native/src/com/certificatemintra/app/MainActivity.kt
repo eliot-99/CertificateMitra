@@ -22,7 +22,7 @@ import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 
 /**
- * CertificateMitra v2.1 — premium programmatic UI (no Compose).
+ * CertificateMitra v2.2 — premium programmatic UI (no Compose).
  * Four screens behind a bottom navigation bar: Home / Templates / Editor / Batch.
  * All v1 behaviour is preserved: fields, PNG-only signatures, logo, single
  * PNG/PDF download, Excel/CSV batch (demo + upload + ZIP/PDF), badge, font, accent.
@@ -164,7 +164,7 @@ class MainActivity : Activity() {
         setPadding(dp(9), dp(4), dp(9), dp(4))
     }
 
-    // ---- v2.1 button system: one component, WCAG AA contrast pairs ----
+    // ---- v2.2 button system: one component, WCAG AA contrast pairs ----
     // Primary navy/white 16.5:1 · Gold/navy 6.8:1 · Secondary navy/white 16.5:1
     // Tonal #5C4700/goldTint 7.7:1 · Danger red/white 6.6:1 · Disabled #475467/#EAECF0 7.0:1
     private enum class BtnStyle { PRIMARY, GOLD, SECONDARY, TONAL, DANGER, ON_DARK }
@@ -377,7 +377,7 @@ class MainActivity : Activity() {
                 .apply { gravity = Gravity.CENTER_HORIZONTAL }
         })
         splash.addView(col)
-        splash.addView(tv("v2.1", 12f, faint, true).apply {
+        splash.addView(tv("v2.2", 12f, faint, true).apply {
             gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
                 .apply { setMargins(0, 0, 0, dp(28)) }
@@ -437,7 +437,7 @@ class MainActivity : Activity() {
             setPadding(dp(2), dp(3), 0, 0)
         })
         bar.addView(names)
-        bar.addView(pill("v2.1", goldTint, goldDeep))
+        bar.addView(pill("v2.2", goldTint, goldDeep))
         return bar
     }
 
@@ -671,7 +671,7 @@ class MainActivity : Activity() {
         }
         col.addView(how)
 
-        col.addView(tv("CertificateMitra v2.1 · Original template designs · Your data never leaves this device",
+        col.addView(tv("CertificateMitra v2.2 · Original template designs · Your data never leaves this device",
             11.5f, faint, lineMul = 1.4f).apply {
             gravity = Gravity.CENTER; setPadding(dp(28), dp(14), dp(28), 0)
         })
@@ -1601,7 +1601,7 @@ class MainActivity : Activity() {
         actionsCard.addView(batchActions)
         col.addView(actionsCard)
 
-        col.addView(tv("CertificateMitra v2.1 · Batch files are processed on this device only",
+        col.addView(tv("CertificateMitra v2.2 · Batch files are processed on this device only",
             11.5f, faint).apply {
             gravity = Gravity.CENTER; setPadding(dp(24), dp(14), dp(24), 0)
         })

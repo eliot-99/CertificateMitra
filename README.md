@@ -19,4 +19,4 @@ Professional certificate generator for organizations — Android, native Kotlin.
 `bash native/build.sh` (manual aapt2 + Kotlin + d8 toolchain, no Gradle)
 `bash robo-test/run.sh` renders all 8 templates and tests Excel/CSV parsing.
 
-Version: 2.1
+Version: 2.2

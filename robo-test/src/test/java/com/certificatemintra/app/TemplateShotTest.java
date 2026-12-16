@@ -34,9 +34,42 @@ public class TemplateShotTest {
       }
       System.out.println("bg template "+ti+" diffLow="+dLow+" diffHigh="+dHigh);
       if(dLow==0||dHigh<=dLow) throw new AssertionError("bg opacity not applied template "+ti);
-      File bf=new File("/home/hatch/workspace/certificatemintra-app/qa/bg-v21/template-"+(ti+1)+"-bg65.png");
+      File bf=new File("/home/hatch/workspace/certificatemintra-app/qa/bg-v22/template-"+(ti+1)+"-bg65.png");
       bf.getParentFile().mkdirs();
       try(FileOutputStream o=new FileOutputStream(bf)){ CertRenderer.INSTANCE.render(d,Templates.INSTANCE.getAll().get(ti),null,null,null,0,null,1754,1240,null,bgImg,0.35f).compress(Bitmap.CompressFormat.PNG,100,o); }
+    }
+
+    // v2.2 cover: portrait + landscape must fill full certificate edge-to-edge.
+    // Band images prove centre-crop: only the middle band may reach any edge.
+    Bitmap portrait = Bitmap.createBitmap(600,1200,Bitmap.Config.ARGB_8888);
+    android.graphics.Canvas pc=new android.graphics.Canvas(portrait); android.graphics.Paint pp=new android.graphics.Paint();
+    pp.setColor(0xFFFF0000); pc.drawRect(0,0,600,350,pp);
+    pp.setColor(0xFF00AA55); pc.drawRect(0,350,600,850,pp);
+    pp.setColor(0xFF0000FF); pc.drawRect(0,850,600,1200,pp);
+    pp.setColor(0xFFFFFFFF); pc.drawCircle(300,600,120,pp);
+    Bitmap landscape = Bitmap.createBitmap(1600,700,Bitmap.Config.ARGB_8888);
+    android.graphics.Canvas lc=new android.graphics.Canvas(landscape);
+    pp.setColor(0xFFFF0000); lc.drawRect(0,0,250,700,pp);
+    pp.setColor(0xFF00AA55); lc.drawRect(250,0,1350,700,pp);
+    pp.setColor(0xFF0000FF); lc.drawRect(1350,0,1600,700,pp);
+    pp.setColor(0xFFFFFFFF); lc.drawCircle(800,350,110,pp);
+    android.graphics.Rect pr=CertRenderer.INSTANCE.coverSourceRect(600,1200,1754,1240);
+    android.graphics.Rect lr=CertRenderer.INSTANCE.coverSourceRect(1600,700,1754,1240);
+    System.out.println("cover portrait src="+pr+" landscape src="+lr);
+    if(pr.left!=0||pr.right!=600||pr.top<=0||pr.bottom>=1200) throw new AssertionError("portrait cover crop wrong "+pr);
+    if(lr.top!=0||lr.bottom!=700||lr.left<=0||lr.right>=1600) throw new AssertionError("landscape cover crop wrong "+lr);
+    String[] coverNames={"portrait-cover","landscape-cover"};
+    Bitmap[] coverImgs={portrait,landscape};
+    for(int ci=0;ci<2;ci++){
+      Bitmap out=CertRenderer.INSTANCE.render(d,Templates.INSTANCE.getAll().get(0),null,null,null,0,null,1754,1240,null,coverImgs[ci],1f);
+      int[][] pts={{2,2},{1751,2},{2,1237},{1751,1237},{877,2},{877,1237},{2,620},{1751,620}};
+      for(int[] pt:pts){int px=out.getPixel(pt[0],pt[1]);
+        if(android.graphics.Color.green(px)<120||android.graphics.Color.red(px)>90||android.graphics.Color.blue(px)>120)
+          throw new AssertionError(coverNames[ci]+" edge not covered at "+pt[0]+","+pt[1]+" #"+Integer.toHexString(px));}
+      File cf=new File("/home/hatch/workspace/certificatemintra-app/qa/bg-v22/"+coverNames[ci]+".png");
+      cf.getParentFile().mkdirs();
+      try(FileOutputStream o=new FileOutputStream(cf)){out.compress(Bitmap.CompressFormat.PNG,100,o);}
+      System.out.println(coverNames[ci]+" full-cover edges PASS "+cf.length());
     }
     // batch parser test
     java.io.File x = new java.io.File("/home/hatch/workspace/certificatemintra-app/native/assets/CertificateMitra-demo-batch.xlsx");
