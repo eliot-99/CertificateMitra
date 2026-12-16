@@ -7,18 +7,24 @@ import java.io.InputStream
 import java.util.zip.ZipInputStream
 
 object BatchParser {
-    val columns = listOf("name", "course", "achievement", "date", "certificate_id", "signatory_name", "signatory_title")
+    val columns = listOf("name", "course", "achievement", "date", "certificate_id",
+        "signatory_name", "signatory_title", "email", "template", "logo", "expiry_date")
+    const val MAX_FILE_BYTES = 25 * 1024 * 1024
+    /** Non-fatal problems from the last parse (formula cells, etc.). */
+    @Volatile var lastWarnings: List<String> = emptyList()
+        private set
 
     fun parse(input: InputStream, fileName: String): List<Map<String, String>> {
-        val bytes = input.readBytes()
+        val bytes = readCapped(input, MAX_FILE_BYTES)
         if (bytes.isEmpty()) throw IllegalArgumentException("File is empty")
+        lastWarnings = emptyList()
         val rows = if (fileName.lowercase().endsWith(".xlsx") ||
             (bytes.size > 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()))
             parseXlsx(bytes) else parseCsv(decodeCsv(bytes))
         if (rows.isEmpty()) throw IllegalArgumentException("File is empty")
         // Excel exports may carry a BOM, title rows above the header, or
         // friendly header spellings. Find the real header row first.
-        val headerIndex = rows.take(10).indexOfFirst { row ->
+        val headerIndex = rows.take(25).indexOfFirst { row ->
             row.any { normalizeHeader(it) == "name" }
         }
         if (headerIndex < 0) throw IllegalArgumentException(
@@ -36,7 +42,10 @@ object BatchParser {
                 m
             }
             .filter { !it["name"].isNullOrBlank() }
-        if (out.isEmpty()) throw IllegalArgumentException("No data rows found below the header")
+        if (out.isEmpty()) throw IllegalArgumentException(
+            if (lastWarnings.isNotEmpty())
+                "No usable data rows. " + lastWarnings.joinToString(" ")
+            else "No data rows found below the header")
         return out
     }
 
@@ -51,6 +60,10 @@ object BatchParser {
             "signatory_designation", "signer_title" -> "signatory_title"
             "program", "programme", "course_name" -> "course"
             "issue_date", "date_of_issue" -> "date"
+            "e_mail", "mail", "recipient_email" -> "email"
+            "template_name", "design" -> "template"
+            "logo_no", "logo_number", "logo_name" -> "logo"
+            "expiry", "valid_until", "validity", "valid_till" -> "expiry_date"
             else -> h
         }
     }
@@ -63,15 +76,42 @@ object BatchParser {
         bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() &&
             bytes[2] == 0xBF.toByte() ->
             String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
-        else -> String(bytes, Charsets.UTF_8)
+        else -> try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        } catch (e: Exception) {
+            throw IllegalArgumentException(
+                "File is not valid UTF-8 text. In Excel use Save As > CSV UTF-8, or upload the .xlsx file.")
+        }
+    }
+
+    fun readCapped(input: InputStream, maxBytes: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024); var total = 0
+        while (true) {
+            val n = input.read(buf); if (n < 0) break
+            total += n
+            if (total > maxBytes) throw IllegalArgumentException(
+                "File is too large (max ${maxBytes / 1024 / 1024} MB). Split it into smaller files.")
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
     }
 
     fun parseCsv(text: String): List<List<String>> {
         val clean = text.replace("\uFEFF", "")
         // Excel in many locales exports semicolon CSV; tabs also occur.
-        val firstLine = clean.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
-        val delimiter = listOf(',', ';', '\t')
-            .maxByOrNull { d -> firstLine.count { it == d } } ?: ','
+        // Pick the delimiter whose parse actually finds a "name" header
+        // (a comma title row above a semicolon header must not fool us).
+        val delimiter = listOf(',', ';', '\t').firstOrNull { d ->
+            parseCsvWith(clean, d).take(25).any { row -> row.any { normalizeHeader(it) == "name" } }
+        } ?: ','
+        return parseCsvWith(clean, delimiter)
+    }
+
+    private fun parseCsvWith(clean: String, delimiter: Char): List<List<String>> {
         val rows = mutableListOf<List<String>>(); var row = mutableListOf<String>(); var cell = StringBuilder(); var quoted = false; var i = 0
         val s = clean.replace("\r\n", "\n").replace('\r', '\n')
         while (i < s.length) {
@@ -84,6 +124,9 @@ object BatchParser {
                 else -> cell.append(ch)
             }; i++
         }
+        if (quoted) throw IllegalArgumentException(
+            "CSV has an unclosed quote (\") — check the file for a missing closing quote. " +
+            "No certificates were generated from a broken file.")
         if (cell.isNotEmpty() || row.isNotEmpty()) { row.add(cell.toString()); rows.add(row) }
         return rows
     }
@@ -92,17 +135,22 @@ object BatchParser {
         var shared = listOf<String>(); var stylesXml: ByteArray? = null
         var workbookXml: ByteArray? = null; var relsXml: ByteArray? = null
         val sheets = linkedMapOf<String, ByteArray>()
+        var totalUnzipped = 0L
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
             var e = zip.nextEntry
             while (e != null) {
+                // Zip-bomb guard: cap every entry and the unzipped total.
+                val entryBytes = readCapped(zip, 32 * 1024 * 1024)
+                totalUnzipped += entryBytes.size
+                if (totalUnzipped > 64L * 1024 * 1024)
+                    throw IllegalArgumentException("Excel file expands too large — refusing to open it.")
                 when {
-                    e.name == "xl/sharedStrings.xml" -> shared = parseShared(zip.readBytes())
-                    e.name == "xl/styles.xml" -> stylesXml = zip.readBytes()
-                    e.name == "xl/workbook.xml" -> workbookXml = zip.readBytes()
-                    e.name == "xl/_rels/workbook.xml.rels" -> relsXml = zip.readBytes()
+                    e.name == "xl/sharedStrings.xml" -> shared = parseShared(entryBytes)
+                    e.name == "xl/styles.xml" -> stylesXml = entryBytes
+                    e.name == "xl/workbook.xml" -> workbookXml = entryBytes
+                    e.name == "xl/_rels/workbook.xml.rels" -> relsXml = entryBytes
                     e.name.matches(Regex("xl/worksheets/sheet\\d+\\.xml")) ->
-                        sheets[e.name] = zip.readBytes()
-                    else -> zip.readBytes()
+                        sheets[e.name] = entryBytes
                 }
                 e = zip.nextEntry
             }
@@ -122,19 +170,21 @@ object BatchParser {
         val parser = XmlPullParserFactory.newInstance().newPullParser()
         parser.setInput(ByteArrayInputStream(xml), "UTF-8")
         val rows = mutableListOf<List<String>>(); var row = mutableMapOf<Int, String>()
-        var cellRef = ""; var cellType = ""; var cellStyle = -1; var inValue = false; var inInline = false; val sb = StringBuilder()
+        var cellRef = ""; var cellType = ""; var cellStyle = -1; var inValue = false; var inInline = false; var inFormula = false; var formulaNoCache = 0; val sb = StringBuilder()
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
             when (event) {
                 XmlPullParser.START_TAG -> when (parser.name) {
                     "row" -> row = mutableMapOf()
                     "c" -> { cellRef = parser.getAttributeValue(null, "r") ?: ""; cellType = parser.getAttributeValue(null, "t") ?: ""
-                        cellStyle = parser.getAttributeValue(null, "s")?.toIntOrNull() ?: -1; sb.setLength(0) }
+                        cellStyle = parser.getAttributeValue(null, "s")?.toIntOrNull() ?: -1; sb.setLength(0); inFormula = false }
                     "v" -> inValue = true
                     "t" -> inInline = true
+                    "f" -> inFormula = true
                 }
                 XmlPullParser.TEXT -> if (inValue || inInline) sb.append(parser.text)
                 XmlPullParser.END_TAG -> when (parser.name) {
+                    "f" -> Unit
                     "v", "t" -> {
                         val raw = sb.toString()
                         val value = when {
@@ -147,6 +197,9 @@ object BatchParser {
                         }
                         row[colIndex(cellRef)] = value; inValue = false; inInline = false
                     }
+                    "c" -> if (inFormula && !row.containsKey(colIndex(cellRef))) {
+                        formulaNoCache++; row[colIndex(cellRef)] = ""
+                    }
                     "row" -> if (row.isNotEmpty()) {
                         val max = row.keys.maxOrNull() ?: -1
                         rows.add((0..max).map { row[it] ?: "" })
@@ -155,6 +208,9 @@ object BatchParser {
             }
             event = parser.next()
         }
+        if (formulaNoCache > 0) lastWarnings = lastWarnings + listOf(
+            "$formulaNoCache formula cell(s) had no saved value and were left blank. " +
+            "Open the file in Excel, press Save, then upload again so formula results are stored.")
         return rows
     }
 
@@ -213,7 +269,9 @@ object BatchParser {
 
     /** Excel serial day -> "16 December 2026" (the demo format's style). */
     @JvmOverloads fun excelSerialToDate(serial: Double, date1904: Boolean = false): String {
-        if (serial < 1.0) return ""
+        if (serial < 1.0 || serial.isNaN()) return ""
+        if (serial > 2958465.0) throw IllegalArgumentException(
+            "Excel date value is out of range — check the date column.")
         // 1899-12-30 epoch absorbs Excel's fictitious 1900-02-29 for modern dates.
         val epoch = if (date1904) java.time.LocalDate.of(1904, 1, 1)
                     else java.time.LocalDate.of(1899, 12, 30)

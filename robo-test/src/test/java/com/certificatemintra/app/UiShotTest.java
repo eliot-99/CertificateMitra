@@ -22,7 +22,7 @@ import java.util.*;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = 34, qualifiers = "w390dp-h844dp-xhdpi")
 public class UiShotTest {
-  static final String OUT = "/home/hatch/workspace/certificatemintra-app/qa/ui-v30/";
+  static final String OUT = "/home/hatch/workspace/certificatemintra-app/qa/ui-v40/";
   Activity a;
 
   View find(View v, String desc) {
@@ -143,6 +143,9 @@ public class UiShotTest {
     scrollBy(4300); shot("07c2-editor-bg-position");
     scrollBy(5750); shot("07d-editor-uploads");
     scrollBy(6350); shot("07e-editor-logo-controls");
+    scrollBy(9000); shot("07f-editor-v4");
+    nav("nav-more"); shot("08b-more");
+    scrollBy(1400); shot("08c-more-scroll");
     nav("nav-batch"); shot("08-batch");
     scrollBy(1300); shot("09-batch-scroll");
 

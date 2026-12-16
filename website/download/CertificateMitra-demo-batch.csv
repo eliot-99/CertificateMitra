@@ -1,4 +1,4 @@
-name,course,achievement,date,certificate_id,signatory_name,signatory_title
-Aarav Sharma,Advanced Python Programming,Completed with Distinction,16 December 2026,CM-2026-001,Dr. Priya Sen,Director
-Ananya Das,Digital Marketing Fundamentals,Successfully Completed,16 December 2026,CM-2026-002,Dr. Priya Sen,Director
-Rohan Verma,Data Science Bootcamp,Best Project Award,16 December 2026,CM-2026-003,Dr. Priya Sen,Director
+name,course,achievement,date,certificate_id,signatory_name,signatory_title,email,template,logo,expiry_date
+Aarav Sharma,Advanced Python Programming,Completed with Distinction,16 December 2026,CM-2026-001,Dr. Priya Sen,Director,aarav@example.com,Classic Gold,1,31 December 2027
+Ananya Das,Digital Marketing Fundamentals,Successfully Completed,16 December 2026,,Dr. Priya Sen,Director,ananya@example.com,Royal Navy,1,
+Rohan Verma,Data Science Bootcamp,Best Project Award,16 December 2026,,Dr. Priya Sen,Director,,12,,

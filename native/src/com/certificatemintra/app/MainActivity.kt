@@ -21,9 +21,16 @@ import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.math.abs
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * CertificateMitra v3.0 — premium programmatic UI (no Compose).
+ * CertificateMitra v4.0 — premium programmatic UI (no Compose).
  * Four screens behind a bottom navigation bar: Home / Templates / Editor / Batch.
  * All v1 behaviour is preserved: fields, PNG-only signatures, logo, single
  * PNG/PDF download, Excel/CSV batch (demo + upload + ZIP/PDF), badge, font, accent.
@@ -33,18 +40,18 @@ import kotlin.math.abs
 class MainActivity : Activity() {
 
     // ---- design tokens ----
-    private val navy = 0xFF0B1F3A.toInt()
-    private val navy2 = 0xFF16305A.toInt()
-    private val gold = 0xFFC9A227.toInt()
-    private val goldDeep = 0xFF7A5C00.toInt() // 5.4:1 on goldTint
-    private val goldTint = 0xFFF6EED6.toInt()
-    private val bg = 0xFFF6F3EC.toInt()
-    private val cardBg = Color.WHITE
-    private val ink = 0xFF17202A.toInt()
-    private val muted = 0xFF475467.toInt() // 7.7:1 on white
-    private val faint = 0xFF667085.toInt() // 5.0:1 on white (was 2.6:1)
-    private val border = 0xFFD9D0B8.toInt()
-    private val fieldBg = 0xFFFBFAF5.toInt()
+    private var navy = 0xFF0B1F3A.toInt()
+    private var navy2 = 0xFF16305A.toInt()
+    private var gold = 0xFFC9A227.toInt()
+    private var goldDeep = 0xFF7A5C00.toInt() // 5.4:1 on goldTint
+    private var goldTint = 0xFFF6EED6.toInt()
+    private var bg = 0xFFF6F3EC.toInt()
+    private var cardBg = Color.WHITE
+    private var ink = 0xFF17202A.toInt()
+    private var muted = 0xFF475467.toInt() // 7.7:1 on white
+    private var faint = 0xFF667085.toInt() // 5.0:1 on white (was 2.6:1)
+    private var border = 0xFFD9D0B8.toInt()
+    private var fieldBg = 0xFFFBFAF5.toInt()
     private val green = 0xFF047857.toInt()
     private val red = 0xFFB42318.toInt()
 
@@ -66,7 +73,35 @@ class MainActivity : Activity() {
     private var batchRows: List<Map<String, String>> = emptyList()
     private var batchFileName = ""
     private val fields = mutableMapOf<String, EditText>()
-    private var pendingSave: ((OutputStream) -> Unit)? = null
+    private var pendingSave: ((OutputStream, (Int, Int) -> Unit, () -> Boolean) -> Unit)? = null
+    private var pendingHistory: List<BatchItem> = emptyList()
+    // ---- v4 state ----
+    private var qrEnabled = true
+    private var watermarkText = ""
+    private var watermarkImage: Bitmap? = null
+    private var watermarkName = ""
+    private var watermarkOpacity = 0.14f
+    private var customFont: Typeface? = null
+    private var customFontName = ""
+    private val adjusts = mutableMapOf<String, FieldAdjust>()
+    private var adjustField = "recipient"
+    private var dragTextMode = false
+    private var printReady = false
+    private var autoId = true
+    private var darkMode = false
+    private var batchWarnings: List<String> = emptyList()
+    private val undoStack = mutableListOf<String>()
+    private val redoStack = mutableListOf<String>()
+    private var applyingState = false
+    private var lastCapturedState = ""
+    private val exportCancelled = AtomicBoolean(false)
+    private var progressDialog: AlertDialog? = null
+    private var progressLabel: TextView? = null
+    private var progressBar: ProgressBar? = null
+    private val renderExecutor = Executors.newSingleThreadExecutor()
+    private val previewGeneration = AtomicInteger(0)
+    private lateinit var moreCol: LinearLayout
+    private lateinit var v4Col: LinearLayout
     private var screen = 0
     private var searchQuery = ""
     private var categoryFilter = "All"
@@ -178,8 +213,16 @@ class MainActivity : Activity() {
                        click: () -> Unit): LinearLayout {
         val (bgColors, fg, stroke) = when {
             !enabled -> Triple(intArrayOf(0xFFEAECF0.toInt(), 0xFFEAECF0.toInt()), 0xFF475467.toInt(), 0xFFD0D5DD.toInt())
+            darkMode && style == BtnStyle.PRIMARY -> Triple(
+                intArrayOf(0xFF2F4A7A.toInt(), 0xFF1B2A45.toInt()), Color.WHITE, 0xFF5B7BB0.toInt())
+            darkMode && style == BtnStyle.SECONDARY -> Triple(
+                intArrayOf(0xFF1B2A45.toInt(), 0xFF1B2A45.toInt()), Color.WHITE, 0xFF5B7BB0.toInt())
+            darkMode && style == BtnStyle.TONAL -> Triple(
+                intArrayOf(goldTint, goldTint), 0xFFE3C766.toInt(), gold)
+            darkMode && style == BtnStyle.DANGER -> Triple(
+                intArrayOf(0xFF3A1414.toInt(), 0xFF3A1414.toInt()), 0xFFFCA5A5.toInt(), red)
             style == BtnStyle.PRIMARY -> Triple(intArrayOf(navy2, navy), Color.WHITE, navy)
-            style == BtnStyle.GOLD -> Triple(intArrayOf(0xFFE3C766.toInt(), gold), navy, 0xFF8A6D10.toInt())
+            style == BtnStyle.GOLD -> Triple(intArrayOf(0xFFE3C766.toInt(), gold), 0xFF0B1F3A.toInt(), 0xFF8A6D10.toInt())
             style == BtnStyle.SECONDARY -> Triple(intArrayOf(Color.WHITE, Color.WHITE), navy, 0xFF98A2B3.toInt())
             style == BtnStyle.TONAL -> Triple(intArrayOf(goldTint, goldTint), 0xFF5C4700.toInt(), gold)
             style == BtnStyle.DANGER -> Triple(intArrayOf(Color.WHITE, 0xFFFDECEA.toInt()), red, red)
@@ -280,20 +323,62 @@ class MainActivity : Activity() {
     private fun logoPlacements() = logos.map { LogoPlacement(it.bitmap, it.x, it.y, it.size, it.plate) }
     private fun bgTransform() = BgTransform(bgFocalX, bgFocalY, bgZoom)
 
+    private fun checksum(d: CertData): String {
+        val raw = listOf(d.certId, d.recipient, d.org, d.course, d.date).joinToString("|")
+        return MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+            .take(4).joinToString("") { "%02X".format(it) }
+    }
+    private fun qrPayload(d: CertData): String = listOf(
+        "CERTIFICATEMITRA VERIFY",
+        "ID: ${d.certId.take(60)}",
+        "Name: ${d.recipient.take(60)}",
+        "Org: ${d.org.take(60)}",
+        "Course: ${d.course.take(60)}",
+        "Date: ${d.date.take(40)}",
+        "Check: ${checksum(d)}").joinToString("\n")
+
+    private fun renderOpts(d: CertData, expiryOverride: String? = null) = RenderOptions(
+        qrPayload = if (qrEnabled) qrPayload(d) else null,
+        watermarkText = watermarkText, watermarkImage = watermarkImage,
+        watermarkOpacity = watermarkOpacity, customFont = customFont,
+        adjusts = adjusts.toMap(),
+        expiry = expiryOverride ?: (fields["expiry"]?.text?.toString()?.trim() ?: ""))
+
     private fun render(d: CertData = data(), w: Int = 1754, h: Int = 1240) =
         CertRenderer.render(d, Templates.all[templateIdx], null, sig1, sig2,
             fontStyle, accent, w, h, badgeBitmap(), bgImage, bgOpacity,
-            logoPlacements(), bgTransform())
+            logoPlacements(), bgTransform(), renderOpts(d))
+
+    /** One certificate to export/share (per-row template/logo/email/expiry). */
+    data class BatchItem(val data: CertData, val templateIdx: Int,
+        val logos: List<LogoPlacement>, val email: String = "", val expiry: String? = null)
+
+    /** Immutable-at-click renderer with per-item template/logo overrides. */
+    inner class RenderSnap(
+        private val fs: Int, private val acc: Int?, private val s1: Bitmap?,
+        private val s2: Bitmap?, private val bgImg: Bitmap?, private val bgOp: Float,
+        private val bgTr: BgTransform, private val baseOpts: RenderOptions,
+        private val qr: Boolean, private val badgeChoiceSnap: String?,
+        private val defaultIdx: Int, private val defaultLogos: List<LogoPlacement>
+    ) {
+        operator fun invoke(d: CertData, w: Int, h: Int): Bitmap =
+            invoke(BatchItem(d, defaultIdx, defaultLogos), w, h)
+        operator fun invoke(item: BatchItem, w: Int, h: Int): Bitmap {
+            val idx = item.templateIdx.coerceIn(0, Templates.all.lastIndex)
+            val opts = baseOpts.copy(
+                qrPayload = if (qr) qrPayload(item.data) else null,
+                expiry = item.expiry ?: baseOpts.expiry)
+            return CertRenderer.render(item.data, Templates.all[idx], null, s1, s2,
+                fs, acc, w, h, badgeBitmapFor(badgeChoiceSnap ?: autoBadgeName(idx)),
+                bgImg, bgOp, item.logos, bgTr, opts)
+        }
+    }
 
     /** Immutable-at-click render inputs, so editing while the system save
      *  picker is open cannot change the file being saved. */
-    private fun snapshotRenderer(): (CertData, Int, Int) -> Bitmap {
-        val idx = templateIdx; val fs = fontStyle; val acc = accent
-        val lg = logoPlacements(); val s1 = sig1; val s2 = sig2; val badge = badgeBitmap()
-        val bgImg = bgImage; val bgOp = bgOpacity; val bgTr = bgTransform()
-        return { d, w, h -> CertRenderer.render(d, Templates.all[idx], null, s1, s2,
-            fs, acc, w, h, badge, bgImg, bgOp, lg, bgTr) }
-    }
+    private fun snapshotRenderer() = RenderSnap(fontStyle, accent, sig1, sig2,
+        bgImage, bgOpacity, bgTransform(), renderOpts(data()), qrEnabled,
+        badgeChoice, templateIdx, logoPlacements())
 
     private fun sampleData() = CertData().apply {
         org = "Institute of Excellence"; recipient = "Aarav Sharma"
@@ -304,7 +389,7 @@ class MainActivity : Activity() {
     private fun thumb(idx: Int): Bitmap {
         thumbCache[idx]?.let { return it }
         val bmp = CertRenderer.render(sampleData(), Templates.all[idx], null, null, null,
-            0, null, 526, 372, badgeBitmapFor(autoBadgeName(idx)))
+            0, null, 394, 279, badgeBitmapFor(autoBadgeName(idx)))
         thumbCache[idx] = bmp
         return bmp
     }
@@ -334,7 +419,17 @@ class MainActivity : Activity() {
 
     private fun refreshPreview() {
         if (!::preview.isInitialized) return
-        preview.setImageBitmap(render(w = 1052, h = 744))
+        // Render off the UI thread; drop stale frames (no jank while typing).
+        val gen = previewGeneration.incrementAndGet()
+        val d = data(); val snap = snapshotRenderer()
+        renderExecutor.execute {
+            val bmp = try { snap(d, 1052, 744) } catch (e: Exception) { null }
+            if (bmp != null) runOnUiThread {
+                if (gen == previewGeneration.get() && ::preview.isInitialized)
+                    preview.setImageBitmap(bmp)
+            }
+        }
+        captureUndoDebounced()
         if (::editorTemplateChip.isInitialized)
             editorTemplateChip.text = Templates.all[templateIdx].name
         if (::continueSub.isInitialized) {
@@ -395,7 +490,7 @@ class MainActivity : Activity() {
                 .apply { gravity = Gravity.CENTER_HORIZONTAL }
         })
         splash.addView(col)
-        splash.addView(tv("v3.0", 12f, faint, true).apply {
+        splash.addView(tv("v4.0", 12f, faint, true).apply {
             gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
                 .apply { setMargins(0, 0, 0, dp(28)) }
@@ -406,19 +501,22 @@ class MainActivity : Activity() {
     // ================= scaffold =================
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        darkMode = prefs().getBoolean("dark", false)
+        if (darkMode) applyDarkPalette()
+        loadCustomFontFromDisk()
         window.statusBarColor = bg
-        window.navigationBarColor = Color.WHITE
+        window.navigationBarColor = if (darkMode) 0xFF10151F.toInt() else Color.WHITE
         @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
-            View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        window.decorView.systemUiVisibility = if (darkMode) 0 else
+            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
 
         val root = vCol().apply { setBackgroundColor(bg) }
         root.addView(topBar())
 
         val content = FrameLayout(this)
         val home = buildHome(); val templates = buildTemplates()
-        val editor = buildEditor(); val batch = buildBatch()
-        listOf(home, templates, editor, batch).forEach { content.addView(it); screens.add(it) }
+        val editor = buildEditor(); val batch = buildBatch(); val more = buildMore()
+        listOf(home, templates, editor, batch, more).forEach { content.addView(it); screens.add(it) }
         root.addView(content, lp(-1, 0, weight = 1f))
         root.addView(bottomNav())
         val rootWrap = FrameLayout(this)
@@ -431,8 +529,55 @@ class MainActivity : Activity() {
                 rootWrap.removeView(splash)
             }.start()
         }, 1250)
-        showScreen(0)
+        // Restore after process death: saved instance first, else autosaved draft.
+        val restored = savedInstanceState?.getString("state")
+            ?: prefs().getString("draft", null)
+        if (restored != null) try { applyStateJson(restored) } catch (e: Exception) { }
+        savedInstanceState?.getString("batch")?.let { raw ->
+            try {
+                val arr = JSONArray(raw)
+                batchRows = (0 until arr.length()).map { i ->
+                    val o = arr.getJSONObject(i)
+                    o.keys().asSequence().associateWith { k -> o.optString(k) }
+                }
+                batchFileName = savedInstanceState.getString("batchName") ?: ""
+                rebuildBatch()
+            } catch (e: Exception) { }
+        }
+        showScreen(savedInstanceState?.getInt("screen", 0) ?: 0)
         refreshPreview()
+        lastCapturedState = captureStateJson()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        try {
+            outState.putString("state", captureStateJson())
+            outState.putInt("screen", screen)
+            val arr = JSONArray()
+            batchRows.take(2000).forEach { row ->
+                val o = JSONObject(); row.forEach { (k, v) -> o.put(k, v) }; arr.put(o)
+            }
+            outState.putString("batch", arr.toString())
+            outState.putString("batchName", batchFileName)
+        } catch (e: Exception) { }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        try { prefs().edit().putString("draft", captureStateJson()).apply() }
+        catch (e: Exception) { }
+    }
+
+    private fun prefs() = getSharedPreferences("certificatemintra", MODE_PRIVATE)
+
+    private fun applyDarkPalette() {
+        navy = 0xFFF2F5FA.toInt(); navy2 = 0xFF1B2A45.toInt()
+        gold = 0xFFC9A227.toInt(); goldDeep = 0xFFE3C766.toInt()
+        goldTint = 0xFF2A2410.toInt(); bg = 0xFF0D1220.toInt()
+        cardBg = 0xFF161E30.toInt(); ink = 0xFFF2F5FA.toInt()
+        muted = 0xFFB9C4D6.toInt(); faint = 0xFF93A3BA.toInt()
+        border = 0xFF2C3A55.toInt(); fieldBg = 0xFF101828.toInt()
     }
 
     private fun topBar(): LinearLayout {
@@ -441,7 +586,7 @@ class MainActivity : Activity() {
             setBackgroundColor(bg)
         }
         val names = vCol().apply { layoutParams = lp(0, -2, weight = 1f) }
-        val wordmark = assetBitmap("logo-wordmark.png")
+        val wordmark = if (darkMode) null else assetBitmap("logo-wordmark.png")
         if (wordmark != null) {
             names.addView(ImageView(this).apply {
                 setImageBitmap(wordmark); scaleType = ImageView.ScaleType.FIT_START
@@ -455,12 +600,12 @@ class MainActivity : Activity() {
             setPadding(dp(2), dp(3), 0, 0)
         })
         bar.addView(names)
-        bar.addView(pill("v3.0", goldTint, goldDeep))
+        bar.addView(pill("v4.0", goldTint, goldDeep))
         return bar
     }
 
     private fun bottomNav(): LinearLayout {
-        val wrap = vCol().apply { setBackgroundColor(Color.WHITE) }
+        val wrap = vCol().apply { setBackgroundColor(cardBg) }
         wrap.addView(View(this).apply {
             setBackgroundColor(border); layoutParams = lp(-1, 1)
         })
@@ -472,7 +617,8 @@ class MainActivity : Activity() {
             Triple("home", "Home", "nav-home"),
             Triple("grid", "Templates", "nav-templates"),
             Triple("edit", "Editor", "nav-editor"),
-            Triple("layers", "Batch", "nav-batch"))
+            Triple("layers", "Batch", "nav-batch"),
+            Triple("grid", "More", "nav-more"))
         items.forEachIndexed { i, (icon, label, desc) ->
             val item = vCol().apply {
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -513,6 +659,7 @@ class MainActivity : Activity() {
         }
         if (i == 2) refreshPreview()
         if (i == 3) refreshPreview()
+        if (i == 4) rebuildMore()
     }
 
     private fun scrollScreen(col: LinearLayout): ScrollView {
@@ -546,7 +693,7 @@ class MainActivity : Activity() {
             .apply { setPadding(0, dp(8), 0, 0) })
         heroCol.addView(tv(
             "Pick a template, type the names, download print-ready PNG or PDF. " +
-            "One certificate or a whole class from Excel — free, offline, no watermark.",
+            "One certificate or a whole class from Excel — free and offline.",
             14f, 0xFFC7D2E4.toInt(), lineMul = 1.45f).apply { setPadding(0, dp(10), 0, 0) })
 
         // live mini preview of the selected template inside the hero
@@ -689,7 +836,7 @@ class MainActivity : Activity() {
         }
         col.addView(how)
 
-        col.addView(tv("CertificateMitra v3.0 · Original template designs · Your data never leaves this device",
+        col.addView(tv("CertificateMitra v4.0 · Original template designs · Your data never leaves this device",
             11.5f, faint, lineMul = 1.4f).apply {
             gravity = Gravity.CENTER; setPadding(dp(28), dp(14), dp(28), 0)
         })
@@ -718,7 +865,8 @@ class MainActivity : Activity() {
     private fun rebuildFeatured() {
         if (!::featuredRow.isInitialized) return
         featuredRow.removeAllViews()
-        val featured = Templates.all.indices.take(6)
+        val featured = (recentTemplates() + favouriteTemplates() +
+            Templates.all.indices.toList()).distinct().take(8)
         for (i in featured) {
             val t = Templates.all[i]
             val selected = i == templateIdx
@@ -750,8 +898,24 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun favouriteTemplates(): List<Int> =
+        (prefs().getString("favourites", "") ?: "").split(",")
+            .mapNotNull { it.toIntOrNull() }.filter { it in Templates.all.indices }
+    private fun recentTemplates(): List<Int> =
+        (prefs().getString("recent", "") ?: "").split(",")
+            .mapNotNull { it.toIntOrNull() }.filter { it in Templates.all.indices }
+    private fun toggleFavourite(i: Int) {
+        val favs = favouriteTemplates().toMutableList()
+        if (i in favs) favs.remove(i) else favs.add(0, i)
+        prefs().edit().putString("favourites", favs.joinToString(",")).apply()
+        rebuildTemplateGrid(); rebuildFeatured()
+        toast(if (i in favs) "Added to favourites" else "Removed from favourites")
+    }
+
     private fun selectTemplate(i: Int) {
         templateIdx = i
+        val recent = (listOf(i) + recentTemplates()).distinct().take(8)
+        prefs().edit().putString("recent", recent.joinToString(",")).apply()
         accent = null // v1 behaviour: switching template resets accent override
         rebuildFeatured()
         rebuildTemplateGrid()
@@ -831,15 +995,20 @@ class MainActivity : Activity() {
     }
 
     private fun categories(): List<String> =
-        listOf("All") + Templates.all.map { categoryOf(it) }.distinct()
+        listOf("All", "Favourites", "Recent") +
+            Templates.all.map { categoryOf(it) }.distinct()
 
     private fun rebuildCategoryChips() {
         if (!::categoryRow.isInitialized) return
         categoryRow.removeAllViews()
         for (cat in categories()) {
             val selected = cat == categoryFilter
-            val count = if (cat == "All") Templates.all.size
-                        else Templates.all.count { categoryOf(it) == cat }
+            val count = when (cat) {
+                "All" -> Templates.all.size
+                "Favourites" -> favouriteTemplates().size
+                "Recent" -> recentTemplates().size
+                else -> Templates.all.count { categoryOf(it) == cat }
+            }
             val chip = tv("$cat  ·  $count", 13f, if (selected) Color.WHITE else navy, true).apply {
                 background = rounded(if (selected) navy else cardBg, 24,
                     if (selected) navy else 0xFF98A2B3.toInt())
@@ -862,7 +1031,9 @@ class MainActivity : Activity() {
         templateGrid.removeAllViews()
         val visible = Templates.all.indices.filter { i ->
             val t = Templates.all[i]
-            (categoryFilter == "All" || categoryOf(t) == categoryFilter) &&
+            (categoryFilter == "All" || categoryOf(t) == categoryFilter ||
+                (categoryFilter == "Favourites" && i in favouriteTemplates()) ||
+                (categoryFilter == "Recent" && i in recentTemplates())) &&
                 (searchQuery.isBlank() ||
                     t.name.contains(searchQuery, true) ||
                     categoryOf(t).contains(searchQuery, true))
@@ -941,6 +1112,16 @@ class MainActivity : Activity() {
             badge.addView(tv("IN USE", 10f, Color.WHITE, true, spacing = 0.08f))
             imgWrap.addView(badge)
         }
+        val star = tv(if (i in favouriteTemplates()) "★" else "☆", 20f,
+            if (i in favouriteTemplates()) goldDeep else faint, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(cardBg, 20, border)
+            layoutParams = FrameLayout.LayoutParams(dp(38), dp(38), Gravity.TOP or Gravity.START)
+                .apply { setMargins(dp(7), dp(7), 0, 0) }
+            isClickable = true; contentDescription = "favourite-${t.name}"
+            setOnClickListener { toggleFavourite(i) }
+        }
+        imgWrap.addView(star)
         c.addView(imgWrap)
         c.addView(tv(t.name, 14.5f, navy, true).apply {
             setPadding(dp(2), dp(10), dp(2), 0); maxLines = 1
@@ -1063,6 +1244,11 @@ class MainActivity : Activity() {
         field(idCol, "certId", "Certificate ID", d0.certId, "CM-2026-001")
         issueRow.addView(dateCol); issueRow.addView(idCol)
         issue.addView(issueRow)
+        field(issue, "expiry", "Expiry / valid until (optional)", "",
+            "e.g. 31 December 2027 — blank hides it")
+        issue.addView(appBtn("Auto-generate next ID", "check", BtnStyle.TONAL, small = true) {
+            fields["certId"]?.setText(nextAutoId()); refreshPreview()
+        }.apply { layoutParams = lp(-1, dp(48), t = 12) })
         col.addView(issue)
 
         val sign = card()
@@ -1129,6 +1315,15 @@ class MainActivity : Activity() {
         col.addView(uploads)
         rebuildUploads()
 
+        // ---- v4: QR, watermark, text adjust, share, print ----
+        val v4 = card()
+        sectionHead(v4, "Step 7", "Verify, watermark & share",
+            "QR verification, watermark, per-field text position/size, print-ready PDF and direct sharing.")
+        v4Col = vCol().apply { setPadding(0, dp(6), 0, 0) }
+        v4.addView(v4Col)
+        col.addView(v4)
+        rebuildV4()
+
         val sv = scrollScreen(col)
         root.addView(sv, lp(-1, 0, weight = 1f))
 
@@ -1140,14 +1335,16 @@ class MainActivity : Activity() {
         val bar = hRow().apply { setPadding(dp(16), dp(10), dp(16), dp(12)) }
         bar.addView(ghostBtn("PNG", "download") {
             val d = data(); val snap = snapshotRenderer()
-            saveFile("${safe(d.recipient)}-certificate.png", "image/png") { out ->
+            saveFile("${safe(d.recipient)}-certificate.png", "image/png",
+                listOf(BatchItem(d, templateIdx, logoPlacements()))) { out, _, _ ->
                 val bmp = snap(d, 1754, 1240); bmp.compress(Bitmap.CompressFormat.PNG, 100, out); bmp.recycle()
             }
         }.apply { layoutParams = lp(0, dp(54), weight = 1f, r = 6) })
         bar.addView(primaryBtn("Download PDF", "download", goldBtn = true) {
             val d = data(); val snap = snapshotRenderer()
-            saveFile("${safe(d.recipient)}-certificate.pdf", "application/pdf") { out ->
-                writePdf(out, listOf(d), snap)
+            saveFile("${safe(d.recipient)}-certificate.pdf", "application/pdf",
+                listOf(BatchItem(d, templateIdx, logoPlacements()))) { out, prog, cancelled ->
+                writePdf(out, listOf(BatchItem(d, templateIdx, logoPlacements())), snap, prog, cancelled)
             }
         }.apply { layoutParams = lp(0, dp(54), weight = 1.4f, l = 6) })
         barWrap.addView(bar)
@@ -1177,10 +1374,18 @@ class MainActivity : Activity() {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; moved = 0f
-                    v.parent?.requestDisallowInterceptTouchEvent(bgImage != null)
+                    v.parent?.requestDisallowInterceptTouchEvent(bgImage != null || dragTextMode)
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (bgImage != null && e.pointerCount == 1 && !scaleDetector.isInProgress) {
+                    if (dragTextMode && e.pointerCount == 1) {
+                        val dx = e.x - lastX; val dy = e.y - lastY
+                        moved += kotlin.math.abs(dx) + kotlin.math.abs(dy)
+                        val cur = adjusts[adjustField] ?: FieldAdjust()
+                        adjusts[adjustField] = cur.copy(
+                            dx = (cur.dx + dx / maxOf(1, v.width)).coerceIn(-0.4f, 0.4f),
+                            dy = (cur.dy + dy / maxOf(1, v.height)).coerceIn(-0.4f, 0.4f))
+                        refreshPreviewDebounced()
+                    } else if (bgImage != null && e.pointerCount == 1 && !scaleDetector.isInProgress) {
                         val dx = e.x - lastX; val dy = e.y - lastY
                         moved += kotlin.math.abs(dx) + kotlin.math.abs(dy)
                         if (moved > dp(6)) {
@@ -1215,8 +1420,9 @@ class MainActivity : Activity() {
             .setView(iv)
             .setPositiveButton("Download PDF") { _, _ ->
                 val d = data(); val snap = snapshotRenderer()
-                saveFile("${safe(d.recipient)}-certificate.pdf", "application/pdf") { out ->
-                    writePdf(out, listOf(d), snap)
+                saveFile("${safe(d.recipient)}-certificate.pdf", "application/pdf",
+                    listOf(BatchItem(d, templateIdx, logoPlacements()))) { out, prog, cancelled ->
+                    writePdf(out, listOf(BatchItem(d, templateIdx, logoPlacements())), snap, prog, cancelled)
                 }
             }
             .setNegativeButton("Close", null)
@@ -1258,7 +1464,9 @@ class MainActivity : Activity() {
             Triple("Serif", Typeface.SERIF, "Classic"),
             Triple("Sans", Typeface.SANS_SERIF, "Clean"),
             Triple("Mono", Typeface.MONOSPACE, "Technical"),
-            Triple("Script", Typeface.create("cursive", Typeface.BOLD), "Name only"))
+            Triple("Script", Typeface.create("cursive", Typeface.BOLD), "Name only"),
+            Triple("বাংলা", Typeface.SANS_SERIF, "Bengali"),
+            Triple("हिन्दी", Typeface.SANS_SERIF, "Hindi"))
         options.forEachIndexed { i, (label, face, sub) ->
             val selected = i == fontStyle
             val c = vCol().apply {
@@ -1272,7 +1480,8 @@ class MainActivity : Activity() {
                 contentDescription = "font-$label"
                 setOnClickListener { fontStyle = i; rebuildFontRow(); refreshPreview() }
             }
-            c.addView(tv("Ag", 21f, navy, true).apply {
+            c.addView(tv(when (label) { "বাংলা" -> "অ"; "हिन्दी" -> "अ"; else -> "Ag" },
+                19f, navy, true).apply {
                 typeface = face; gravity = Gravity.CENTER
             })
             c.addView(tv(label, 12f, navy, true).apply {
@@ -1722,7 +1931,9 @@ class MainActivity : Activity() {
         val columns = listOf(
             "name" to true, "course" to false, "achievement" to false,
             "date" to false, "certificate_id" to false,
-            "signatory_name" to false, "signatory_title" to false)
+            "signatory_name" to false, "signatory_title" to false,
+            "email" to false, "template" to false, "logo" to false,
+            "expiry_date" to false)
         columns.chunked(3).forEach { group ->
             val r = hRow().apply { setPadding(0, 0, 0, dp(8)) }
             group.forEach { (name, required) ->
@@ -1745,7 +1956,9 @@ class MainActivity : Activity() {
         listOf(
             "One row = one certificate. Only name is required.",
             "Empty cells fall back to the values in the Editor.",
-            "Works with .xlsx and .csv files."
+            "Works with .xlsx and .csv files.",
+            "template = template name or number (1-40) per row. logo = logo number (1-6) or none.",
+            "email enables per-person WhatsApp/email sharing. Blank certificate_id gets a unique auto ID."
         ).forEach { rule ->
             val r = hRow(Gravity.TOP).apply { setPadding(0, dp(7), 0, 0) }
             r.addView(IconView(this, "check", green, dp(16)).apply {
@@ -1808,7 +2021,7 @@ class MainActivity : Activity() {
         actionsCard.addView(batchActions)
         col.addView(actionsCard)
 
-        col.addView(tv("CertificateMitra v3.0 · Batch files are processed on this device only",
+        col.addView(tv("CertificateMitra v4.0 · Batch files are processed on this device only",
             11.5f, faint).apply {
             gravity = Gravity.CENTER; setPadding(dp(24), dp(14), dp(24), 0)
         })
@@ -1859,11 +2072,24 @@ class MainActivity : Activity() {
             })
             row.addView(texts)
             row.addView(appBtn("Clear", null, BtnStyle.DANGER, small = true) {
-                batchRows = emptyList(); batchFileName = ""
+                batchRows = emptyList(); batchFileName = ""; batchWarnings = emptyList()
                 rebuildBatch(); toast("Batch cleared")
             })
             summary.addView(row)
             batchSummary.addView(summary)
+            val dupText = duplicateSummary()
+            if (dupText.isNotBlank() || batchWarnings.isNotEmpty()) {
+                val warn = card(padH = 16, padV = 14)
+                warn.addView(tv("Check before generating", 15f, red, true))
+                if (dupText.isNotBlank()) warn.addView(tv(
+                    "Duplicates: $dupText. You will be asked before generating.",
+                    13f, ink, lineMul = 1.4f).apply { setPadding(0, dp(6), 0, 0) })
+                batchWarnings.forEach { w ->
+                    warn.addView(tv(w, 13f, ink, lineMul = 1.4f)
+                        .apply { setPadding(0, dp(6), 0, 0) })
+                }
+                batchSummary.addView(warn)
+            }
 
             // rows preview list
             val listCard = card(padH = 16, padV = 14)
@@ -1906,6 +2132,18 @@ class MainActivity : Activity() {
                         typeface = Typeface.MONOSPACE
                     })
                 }
+                rowItem.addView(appBtn("Share", "share", BtnStyle.TONAL, small = true) {
+                    val item = batchItem(r, 0)
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Share ${item.data.recipient}'s certificate")
+                        .setItems(arrayOf("WhatsApp", "Email" +
+                            if (item.email.isNotBlank()) " (${item.email})" else "",
+                            "Other apps")) { _, which ->
+                            shareCert(item, when (which) {
+                                0 -> "whatsapp"; 1 -> "email"; else -> "chooser"
+                            })
+                        }.show()
+                }.apply { layoutParams = lp(dp(96), dp(48), l = 8) })
                 listCard.addView(rowItem)
                 if (i < minOf(batchRows.size, maxShow) - 1)
                     listCard.addView(View(this).apply {
@@ -1947,9 +2185,708 @@ class MainActivity : Activity() {
         })
     }
 
+    // ================= v4 features =================
+    private fun toggleRow(label: String, sub: String, on: Boolean, click: () -> Unit): LinearLayout {
+        val row = hRow().apply { setPadding(0, dp(10), 0, dp(10)) }
+        val texts = vCol().apply { layoutParams = lp(0, -2, weight = 1f, r = 10) }
+        texts.addView(tv(label, 14.5f, navy, true))
+        texts.addView(tv(sub, 12f, muted, lineMul = 1.35f).apply { setPadding(0, dp(2), 0, 0) })
+        row.addView(texts)
+        row.addView(appBtn(if (on) "ON" else "OFF", null,
+            if (on) BtnStyle.PRIMARY else BtnStyle.SECONDARY, small = true) { click() }
+            .apply { layoutParams = lp(dp(84), dp(48)) })
+        return row
+    }
+
+    private fun rebuildV4() {
+        if (!::v4Col.isInitialized) return
+        v4Col.removeAllViews()
+        v4Col.addView(toggleRow("QR verification code",
+            "Scannable code with ID, name, org, course, date + checksum. Verify in More tab.",
+            qrEnabled) { qrEnabled = !qrEnabled; rebuildV4(); refreshPreview() })
+        v4Col.addView(toggleRow("Print-ready A4 PDF (bleed + crop marks)",
+            "PDF exports get 3mm bleed and crop marks for professional printing.",
+            printReady) { printReady = !printReady; rebuildV4() })
+        v4Col.addView(toggleRow("Auto certificate ID sequence",
+            "Blank batch IDs get unique sequential IDs automatically.",
+            autoId) { autoId = !autoId; rebuildV4() })
+        v4Col.addView(divider())
+        // watermark
+        v4Col.addView(eyebrow("Watermark", muted).apply { setPadding(0, 0, 0, dp(7)) })
+        val wmField = EditText(this).apply {
+            setText(watermarkText); hint = "Watermark text e.g. ORIGINAL / DRAFT"
+            textSize = 15f; setTextColor(ink); setHintTextColor(faint)
+            setPadding(dp(14), dp(12), dp(14), dp(12)); minHeight = dp(52)
+            background = rounded(fieldBg, 12, border)
+            contentDescription = "field-watermark"
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    watermarkText = s?.toString() ?: ""; refreshPreviewDebounced()
+                }
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            })
+        }
+        v4Col.addView(wmField)
+        val wmRow = hRow().apply { setPadding(0, dp(10), 0, 0) }
+        wmRow.addView(appBtn(
+            if (watermarkImage == null) "Watermark image" else "Change watermark image",
+            "image", BtnStyle.SECONDARY, small = true) { pick(106, "image/*") }
+            .apply { layoutParams = lp(0, dp(48), weight = 1f, r = 6) })
+        if (watermarkImage != null) wmRow.addView(appBtn("Remove", null, BtnStyle.DANGER, small = true) {
+            watermarkImage = null; watermarkName = ""; rebuildV4(); refreshPreview()
+        }.apply { layoutParams = lp(0, dp(48), weight = 0.6f, l = 6) })
+        v4Col.addView(wmRow)
+        if (watermarkName.isNotBlank())
+            v4Col.addView(tv(watermarkName, 12f, green, true).apply { setPadding(0, dp(6), 0, 0) })
+        v4Col.addView(labelledSlider("Watermark opacity",
+            (watermarkOpacity * 100).toInt(), "watermark-opacity") { v ->
+            watermarkOpacity = v / 100f
+        })
+        v4Col.addView(divider())
+        // custom font
+        v4Col.addView(eyebrow("Custom font (.ttf / .otf)", muted).apply { setPadding(0, 0, 0, dp(7)) })
+        val fontRow2 = hRow()
+        fontRow2.addView(appBtn(
+            if (customFont == null) "Upload custom font" else "Change font",
+            "upload", BtnStyle.SECONDARY, small = true) { pick(107, "*/*") }
+            .apply { layoutParams = lp(0, dp(48), weight = 1f, r = 6) })
+        if (customFont != null) fontRow2.addView(appBtn("Remove font", null, BtnStyle.DANGER, small = true) {
+            customFont = null; customFontName = ""
+            File(filesDir, "custom-font.bin").delete()
+            rebuildV4(); refreshPreview()
+        }.apply { layoutParams = lp(0, dp(48), weight = 0.7f, l = 6) })
+        v4Col.addView(fontRow2)
+        v4Col.addView(tv(
+            if (customFont != null) "Using: $customFontName"
+            else "Bengali (বাংলা) and Hindi (हिन्दी) font styles are in Step 5 — no upload needed.",
+            12f, if (customFont != null) green else muted, customFont != null)
+            .apply { setPadding(0, dp(7), 0, 0) })
+        v4Col.addView(divider())
+        // text position / size per field
+        v4Col.addView(eyebrow("Text position & size", muted).apply { setPadding(0, 0, 0, dp(7)) })
+        val fieldNames = listOf("recipient" to "Recipient", "title" to "Title",
+            "org" to "Organization", "course" to "Course",
+            "achievement" to "Achievement", "body" to "Body", "date" to "Date")
+        val chipScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val chipRow = hRow()
+        for ((key, label) in fieldNames) {
+            val selected = adjustField == key
+            chipRow.addView(tv(label, 13f, if (selected) Color.WHITE else navy, true).apply {
+                background = rounded(if (selected) navy else fieldBg, 24,
+                    if (selected) navy else border)
+                gravity = Gravity.CENTER; setPadding(dp(15), 0, dp(15), 0)
+                layoutParams = lp(-2, dp(44), r = 8)
+                isClickable = true; contentDescription = "adjust-$key"
+                setOnClickListener { adjustField = key; rebuildV4() }
+            })
+        }
+        chipScroll.addView(chipRow); v4Col.addView(chipScroll)
+        val cur = adjusts[adjustField] ?: FieldAdjust()
+        v4Col.addView(labelledSlider("Horizontal position",
+            ((cur.dx + 0.4f) / 0.8f * 100).toInt(), "adjust-x") { v ->
+            val c = adjusts[adjustField] ?: FieldAdjust()
+            adjusts[adjustField] = c.copy(dx = v / 100f * 0.8f - 0.4f)
+        })
+        v4Col.addView(labelledSlider("Vertical position",
+            ((cur.dy + 0.4f) / 0.8f * 100).toInt(), "adjust-y") { v ->
+            val c = adjusts[adjustField] ?: FieldAdjust()
+            adjusts[adjustField] = c.copy(dy = v / 100f * 0.8f - 0.4f)
+        })
+        v4Col.addView(labelledSlider("Font size",
+            ((cur.scale - 0.5f) / 1.5f * 100).toInt(), "adjust-size") { v ->
+            val c = adjusts[adjustField] ?: FieldAdjust()
+            adjusts[adjustField] = c.copy(scale = 0.5f + v / 100f * 1.5f)
+        })
+        val adjRow = hRow().apply { setPadding(0, dp(10), 0, 0) }
+        adjRow.addView(appBtn(if (dragTextMode) "Drag on preview: ON" else "Drag text on preview",
+            "edit", if (dragTextMode) BtnStyle.PRIMARY else BtnStyle.SECONDARY, small = true) {
+            dragTextMode = !dragTextMode; rebuildV4()
+            toast(if (dragTextMode) "Drag the preview to move the selected text" else "Drag mode off — preview drags background again")
+        }.apply { layoutParams = lp(0, dp(48), weight = 1.4f, r = 6) })
+        adjRow.addView(appBtn("Reset", null, BtnStyle.TONAL, small = true) {
+            adjusts.remove(adjustField); rebuildV4(); refreshPreview()
+        }.apply { layoutParams = lp(0, dp(48), weight = 0.6f, l = 6) })
+        v4Col.addView(adjRow)
+        v4Col.addView(divider())
+        // undo / redo + share
+        val undoRow = hRow()
+        undoRow.addView(appBtn("Undo", null, BtnStyle.SECONDARY, small = true,
+            enabled = undoStack.isNotEmpty()) { undo() }
+            .apply { layoutParams = lp(0, dp(48), weight = 1f, r = 6) })
+        undoRow.addView(appBtn("Redo", null, BtnStyle.SECONDARY, small = true,
+            enabled = redoStack.isNotEmpty()) { redo() }
+            .apply { layoutParams = lp(0, dp(48), weight = 1f, l = 6) })
+        v4Col.addView(undoRow)
+        val shareRow = hRow().apply { setPadding(0, dp(10), 0, 0) }
+        shareRow.addView(appBtn("Share WhatsApp", "share", BtnStyle.PRIMARY, small = true) {
+            shareCert(BatchItem(data(), templateIdx, logoPlacements()), "whatsapp")
+        }.apply { layoutParams = lp(0, dp(48), weight = 1f, r = 6) })
+        shareRow.addView(appBtn("Share Email", "share", BtnStyle.SECONDARY, small = true) {
+            shareCert(BatchItem(data(), templateIdx, logoPlacements()), "email")
+        }.apply { layoutParams = lp(0, dp(48), weight = 1f, l = 6) })
+        v4Col.addView(shareRow)
+    }
+
+    // ---- undo / redo ----
+    private var undoCaptureJob: Runnable? = null
+    private fun captureUndoDebounced() {
+        if (applyingState || fields.isEmpty()) return
+        undoCaptureJob?.let { handler.removeCallbacks(it) }
+        val job = Runnable {
+            if (applyingState) return@Runnable
+            val now = try { captureStateJson() } catch (e: Exception) { return@Runnable }
+            if (now != lastCapturedState && lastCapturedState.isNotEmpty()) {
+                undoStack.add(lastCapturedState)
+                if (undoStack.size > 50) undoStack.removeAt(0)
+                redoStack.clear()
+            }
+            lastCapturedState = now
+            try { prefs().edit().putString("draft", now).apply() } catch (e: Exception) { }
+        }
+        undoCaptureJob = job
+        handler.postDelayed(job, 700)
+    }
+    private fun undo() {
+        if (undoStack.isEmpty()) { toast("Nothing to undo"); return }
+        redoStack.add(captureStateJson())
+        val prev = undoStack.removeAt(undoStack.lastIndex)
+        applyingState = true
+        try { applyStateJson(prev) } finally { applyingState = false }
+        lastCapturedState = prev
+        rebuildV4(); refreshPreview(); toast("Undone")
+    }
+    private fun redo() {
+        if (redoStack.isEmpty()) { toast("Nothing to redo"); return }
+        undoStack.add(captureStateJson())
+        val next = redoStack.removeAt(redoStack.lastIndex)
+        applyingState = true
+        try { applyStateJson(next) } finally { applyingState = false }
+        lastCapturedState = next
+        rebuildV4(); refreshPreview(); toast("Redone")
+    }
+
+    // ---- state JSON (draft / undo / profiles / backup) ----
+    private fun captureStateJson(): String {
+        val o = JSONObject()
+        val f = JSONObject()
+        fields.forEach { (k, et) -> f.put(k, et.text?.toString() ?: "") }
+        o.put("fields", f)
+        o.put("templateIdx", templateIdx); o.put("fontStyle", fontStyle)
+        o.put("accent", accent ?: JSONObject.NULL)
+        o.put("badgeChoice", badgeChoice ?: JSONObject.NULL)
+        o.put("bgOpacity", bgOpacity.toDouble()); o.put("bgFocalX", bgFocalX.toDouble())
+        o.put("bgFocalY", bgFocalY.toDouble()); o.put("bgZoom", bgZoom.toDouble())
+        o.put("qrEnabled", qrEnabled); o.put("printReady", printReady); o.put("autoId", autoId)
+        o.put("watermarkText", watermarkText)
+        o.put("watermarkOpacity", watermarkOpacity.toDouble())
+        o.put("customFontName", customFontName)
+        val adj = JSONObject()
+        adjusts.forEach { (k, v) -> adj.put(k, JSONArray(listOf(v.dx.toDouble(), v.dy.toDouble(), v.scale.toDouble()))) }
+        o.put("adjusts", adj)
+        val lg = JSONArray()
+        logos.forEach { item ->
+            lg.put(JSONObject().put("name", item.name).put("x", item.x.toDouble())
+                .put("y", item.y.toDouble()).put("size", item.size.toDouble())
+                .put("plate", item.plate))
+        }
+        o.put("logos", lg)
+        o.put("sig1Name", sig1Name); o.put("sig2Name", sig2Name); o.put("bgName", bgName)
+        return o.toString()
+    }
+
+    private fun applyStateJson(raw: String) {
+        val o = JSONObject(raw)
+        val wasApplying = applyingState; applyingState = true
+        try {
+            val f = o.optJSONObject("fields")
+            if (f != null) fields.forEach { (k, et) ->
+                if (f.has(k)) et.setText(f.optString(k))
+            }
+            templateIdx = o.optInt("templateIdx", templateIdx).coerceIn(0, Templates.all.lastIndex)
+            fontStyle = o.optInt("fontStyle", fontStyle).coerceIn(0, 5)
+            accent = if (o.isNull("accent")) null else o.optInt("accent")
+            badgeChoice = if (o.isNull("badgeChoice")) null else o.optString("badgeChoice").ifBlank { null }
+            bgOpacity = o.optDouble("bgOpacity", bgOpacity.toDouble()).toFloat().coerceIn(0f, 1f)
+            bgFocalX = o.optDouble("bgFocalX", 0.5).toFloat().coerceIn(0f, 1f)
+            bgFocalY = o.optDouble("bgFocalY", 0.5).toFloat().coerceIn(0f, 1f)
+            bgZoom = o.optDouble("bgZoom", 1.0).toFloat().coerceIn(1f, 3f)
+            qrEnabled = o.optBoolean("qrEnabled", qrEnabled)
+            printReady = o.optBoolean("printReady", printReady)
+            autoId = o.optBoolean("autoId", autoId)
+            watermarkText = o.optString("watermarkText", watermarkText)
+            watermarkOpacity = o.optDouble("watermarkOpacity", 0.14).toFloat().coerceIn(0f, 0.6f)
+            adjusts.clear()
+            o.optJSONObject("adjusts")?.let { adj ->
+                adj.keys().forEach { k ->
+                    val a = adj.optJSONArray(k)
+                    if (a != null && a.length() >= 3) adjusts[k] = FieldAdjust(
+                        a.optDouble(0).toFloat(), a.optDouble(1).toFloat(), a.optDouble(2, 1.0).toFloat())
+                }
+            }
+            // logo placements (bitmaps restored separately for profiles)
+            val lg = o.optJSONArray("logos")
+            if (lg != null) for (i in 0 until minOf(lg.length(), logos.size)) {
+                val item = lg.optJSONObject(i) ?: continue
+                logos[i].x = item.optDouble("x", logos[i].x.toDouble()).toFloat()
+                logos[i].y = item.optDouble("y", logos[i].y.toDouble()).toFloat()
+                logos[i].size = item.optDouble("size", logos[i].size.toDouble()).toFloat()
+                logos[i].plate = item.optBoolean("plate", logos[i].plate)
+            }
+        } finally { applyingState = wasApplying }
+        if (::fontRow.isInitialized) rebuildFontRow()
+        if (::accentRow.isInitialized) rebuildAccentRow()
+        if (::badgeRow.isInitialized) rebuildBadgeRow()
+        if (::bgCol.isInitialized) rebuildBgControls()
+        if (::uploadCol.isInitialized) rebuildUploads()
+        if (::v4Col.isInitialized) rebuildV4()
+        rebuildFeatured(); rebuildTemplateGrid()
+    }
+
+    // ---- auto ID sequence ----
+    private fun nextAutoId(): String {
+        val p = prefs()
+        val next = p.getInt("idSeq", 0) + 1
+        p.edit().putInt("idSeq", next).apply()
+        val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        return "CM-$year-%03d".format(next)
+    }
+    private fun peekAutoId(offset: Int): String {
+        val next = prefs().getInt("idSeq", 0) + 1 + offset
+        val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        return "CM-$year-%03d".format(next)
+    }
+    private fun commitAutoIds(count: Int) {
+        if (count > 0) prefs().edit()
+            .putInt("idSeq", prefs().getInt("idSeq", 0) + count).apply()
+    }
+
+    // ---- share (WhatsApp / email / chooser) ----
+    private fun shareCert(item: BatchItem, channel: String) {
+        toast("Preparing certificate…")
+        val snap = snapshotRenderer()
+        renderExecutor.execute {
+            try {
+                val bmp = snap(item, 1754, 1240)
+                val dir = File(filesDir, "shared").apply { mkdirs() }
+                val file = File(dir, "${safe(item.data.recipient)}-certificate.png")
+                file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+                val uri = Uri.parse("content://com.certificatemintra.app.share/${file.name}")
+                runOnUiThread {
+                    recordHistory(listOf(item))
+                    val text = "Certificate for ${item.data.recipient} — ${item.data.course} (${item.data.certId})"
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_TEXT, text)
+                        putExtra(Intent.EXTRA_SUBJECT, "Your certificate — ${item.data.org}")
+                        if (item.email.isNotBlank())
+                            putExtra(Intent.EXTRA_EMAIL, arrayOf(item.email))
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    try {
+                        when (channel) {
+                            "whatsapp" -> {
+                                intent.setPackage("com.whatsapp")
+                                startActivity(intent)
+                            }
+                            "email" -> startActivity(Intent.createChooser(intent, "Send certificate by email"))
+                            else -> startActivity(Intent.createChooser(intent, "Share certificate"))
+                        }
+                    } catch (e: Exception) {
+                        intent.setPackage(null)
+                        try { startActivity(Intent.createChooser(intent, "Share certificate")) }
+                        catch (e2: Exception) { toast("No app found to share with") }
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Share failed: ${e.message}") }
+            }
+        }
+    }
+
+    // ---- history ----
+    private fun historyFile() = File(filesDir, "history.json")
+    private fun readHistory(): JSONArray = try {
+        if (historyFile().exists()) JSONArray(historyFile().readText()) else JSONArray()
+    } catch (e: Exception) { JSONArray() }
+
+    private fun recordHistory(items: List<BatchItem>) {
+        if (items.isEmpty()) return
+        renderExecutor.execute {
+            try {
+                val dir = File(filesDir, "history").apply { mkdirs() }
+                val arr = readHistory()
+                val snap = snapshotRenderer()
+                for (item in items.take(50)) {
+                    val id = System.currentTimeMillis().toString() + "-" +
+                        (0..9999).random()
+                    val bmp = snap(item, 1052, 744)
+                    File(dir, "$id.png").outputStream().use {
+                        bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                    bmp.recycle()
+                    val o = JSONObject()
+                    o.put("id", id); o.put("when", System.currentTimeMillis())
+                    o.put("recipient", item.data.recipient); o.put("org", item.data.org)
+                    o.put("course", item.data.course); o.put("date", item.data.date)
+                    o.put("certId", item.data.certId); o.put("title", item.data.title)
+                    o.put("achievement", item.data.achievement)
+                    o.put("template", Templates.all[item.templateIdx.coerceIn(0, Templates.all.lastIndex)].name)
+                    o.put("check", checksum(item.data))
+                    // newest first
+                    val next = JSONArray(); next.put(o)
+                    for (i in 0 until arr.length()) next.put(arr.get(i))
+                    while (next.length() > 100) {
+                        val old = next.optJSONObject(next.length() - 1)
+                        old?.optString("id")?.let { File(dir, "$it.png").delete() }
+                        next.remove(next.length() - 1)
+                    }
+                    historyFile().writeText(next.toString())
+                    // refresh arr for next item
+                    arr.put(o)
+                }
+                runOnUiThread { if (screen == 4) rebuildMore() }
+            } catch (e: Exception) { /* history is best-effort */ }
+        }
+    }
+
+    // ---- profiles ----
+    private fun profilesDir() = File(filesDir, "profiles").apply { mkdirs() }
+    private fun listProfiles(): List<JSONObject> {
+        val out = mutableListOf<JSONObject>()
+        profilesDir().listFiles()?.filter { it.isDirectory }?.forEach { dir ->
+            try {
+                val meta = File(dir, "profile.json")
+                if (meta.exists()) out.add(JSONObject(meta.readText()).put("dir", dir.name))
+            } catch (e: Exception) { }
+        }
+        return out.sortedByDescending { it.optLong("when") }
+    }
+    private fun saveBitmapPng(bmp: Bitmap?, file: File) {
+        if (bmp == null) { file.delete(); return }
+        file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+    private fun saveProfile(name: String) {
+        val id = System.currentTimeMillis().toString()
+        val dir = File(profilesDir(), id).apply { mkdirs() }
+        logos.forEachIndexed { i, item -> saveBitmapPng(item.bitmap, File(dir, "logo$i.png")) }
+        saveBitmapPng(sig1, File(dir, "sig1.png")); saveBitmapPng(sig2, File(dir, "sig2.png"))
+        saveBitmapPng(bgImage, File(dir, "bg.png"))
+        saveBitmapPng(watermarkImage, File(dir, "watermark.png"))
+        val fontFile = File(filesDir, "custom-font.bin")
+        if (customFont != null && fontFile.exists())
+            fontFile.copyTo(File(dir, "font.bin"), overwrite = true)
+        val meta = JSONObject()
+        meta.put("name", name.ifBlank { data().org.ifBlank { "Organization profile" } })
+        meta.put("when", System.currentTimeMillis())
+        meta.put("state", JSONObject(captureStateJson()))
+        meta.put("logoCount", logos.size)
+        meta.put("logoNames", JSONArray(logos.map { it.name }))
+        meta.put("sig1Name", sig1Name); meta.put("sig2Name", sig2Name)
+        meta.put("bgName", bgName); meta.put("watermarkName", watermarkName)
+        meta.put("customFontName", customFontName)
+        File(dir, "profile.json").writeText(meta.toString())
+        toast("Profile saved: ${meta.optString("name")}")
+        rebuildMore()
+    }
+    private fun loadProfile(meta: JSONObject) {
+        val dir = File(profilesDir(), meta.optString("dir"))
+        fun bmp(name: String): Bitmap? {
+            val f = File(dir, name)
+            return if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+        }
+        logos.clear()
+        val names = meta.optJSONArray("logoNames")
+        for (i in 0 until meta.optInt("logoCount", 0)) {
+            val b = bmp("logo$i.png") ?: continue
+            logos.add(LogoItem(b, names?.optString(i) ?: "logo${i + 1}.png", 0.5f, 0.11f, 0.16f))
+        }
+        sig1 = bmp("sig1.png"); sig2 = bmp("sig2.png")
+        sig1Name = meta.optString("sig1Name"); sig2Name = meta.optString("sig2Name")
+        bgImage = bmp("bg.png"); bgName = meta.optString("bgName")
+        watermarkImage = bmp("watermark.png"); watermarkName = meta.optString("watermarkName")
+        val font = File(dir, "font.bin")
+        if (font.exists()) {
+            font.copyTo(File(filesDir, "custom-font.bin"), overwrite = true)
+            customFontName = meta.optString("customFontName")
+            loadCustomFontFromDisk()
+        }
+        meta.optJSONObject("state")?.let { applyStateJson(it.toString()) }
+        rebuildUploads(); rebuildBgControls(); rebuildV4(); refreshPreview()
+        toast("Profile loaded: ${meta.optString("name")}")
+        showScreen(2)
+    }
+    private fun loadCustomFontFromDisk() {
+        val f = File(filesDir, "custom-font.bin")
+        if (f.exists() && f.length() > 0) {
+            try {
+                customFont = Typeface.createFromFile(f)
+                if (customFontName.isBlank())
+                    customFontName = prefs().getString("customFontName", "") ?: ""
+            } catch (e: Exception) { customFont = null }
+        }
+    }
+
+    // ---- backup / restore ----
+    private fun exportBackup() {
+        saveFile("CertificateMitra-backup.json", "application/json") { out, _, _ ->
+            val root = JSONObject()
+            root.put("app", "CertificateMitra"); root.put("version", 4)
+            root.put("draft", JSONObject(captureStateJson()))
+            root.put("idSeq", prefs().getInt("idSeq", 0))
+            root.put("favourites", prefs().getString("favourites", ""))
+            root.put("recent", prefs().getString("recent", ""))
+            val profiles = JSONArray()
+            listProfiles().forEach { meta ->
+                val dir = File(profilesDir(), meta.optString("dir"))
+                val entry = JSONObject(meta.toString())
+                val files = JSONObject()
+                dir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.length() < 8 * 1024 * 1024)
+                        files.put(f.name, android.util.Base64.encodeToString(
+                            f.readBytes(), android.util.Base64.NO_WRAP))
+                }
+                entry.put("files", files); profiles.put(entry)
+            }
+            root.put("profiles", profiles)
+            root.put("history", readHistory())
+            out.write(root.toString().toByteArray(Charsets.UTF_8))
+        }
+    }
+    private fun importBackup(bytes: ByteArray) {
+        val root = JSONObject(String(bytes, Charsets.UTF_8))
+        if (root.optString("app") != "CertificateMitra")
+            throw IllegalArgumentException("Not a CertificateMitra backup file")
+        prefs().edit()
+            .putInt("idSeq", root.optInt("idSeq", prefs().getInt("idSeq", 0)))
+            .putString("favourites", root.optString("favourites", ""))
+            .putString("recent", root.optString("recent", "")).apply()
+        val profiles = root.optJSONArray("profiles")
+        var restored = 0
+        if (profiles != null) for (i in 0 until profiles.length()) {
+            val entry = profiles.optJSONObject(i) ?: continue
+            val dirName = entry.optString("dir").ifBlank { System.currentTimeMillis().toString() + i }
+                .replace(Regex("[^A-Za-z0-9_-]"), "")
+            val dir = File(profilesDir(), dirName).apply { mkdirs() }
+            val files = entry.optJSONObject("files")
+            files?.keys()?.forEach { name ->
+                val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "")
+                if (safeName.isNotBlank())
+                    File(dir, safeName).writeBytes(android.util.Base64.decode(
+                        files.optString(name), android.util.Base64.DEFAULT))
+            }
+            entry.remove("files")
+            File(dir, "profile.json").writeText(entry.toString())
+            restored++
+        }
+        root.optJSONArray("history")?.let { historyFile().writeText(it.toString()) }
+        root.optJSONObject("draft")?.let { applyStateJson(it.toString()) }
+        rebuildMore(); refreshPreview()
+        toast("Backup restored: $restored profile(s)")
+    }
+
+    // ---- verify ----
+    private fun verifyInput(raw: String): String {
+        val text = raw.trim()
+        if (text.isEmpty()) return "Paste the QR text or type a certificate ID."
+        val fieldsMap = mutableMapOf<String, String>()
+        text.lineSequence().forEach { line ->
+            val idx = line.indexOf(':')
+            if (idx > 0) fieldsMap[line.substring(0, idx).trim().lowercase()] =
+                line.substring(idx + 1).trim()
+        }
+        val id = fieldsMap["id"] ?: text
+        val arr = readHistory()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("certId").equals(id, true)) {
+                val check = fieldsMap["check"]
+                val payloadMismatch = listOf(
+                    "name" to o.optString("recipient"), "org" to o.optString("org"),
+                    "course" to o.optString("course"), "date" to o.optString("date")
+                ).any { (k, v) -> fieldsMap[k]?.let { !it.equals(v, true) } == true }
+                val checkNote = when {
+                    payloadMismatch ->
+                        "\nWARNING: QR details DO NOT MATCH the issued record — possible tampering"
+                    check == null -> ""
+                    check.equals(o.optString("check"), true) -> "\nChecksum: MATCHES issued record"
+                    else -> "\nChecksum: DOES NOT MATCH — possible tampering"
+                }
+                return (if (payloadMismatch) "ID FOUND BUT DETAILS TAMPERED\n" else "VERIFIED — issued by this device\n") +
+                    "Name: ${o.optString("recipient")}\nOrganization: ${o.optString("org")}\n" +
+                    "Course: ${o.optString("course")}\nDate: ${o.optString("date")}\n" +
+                    "Certificate ID: ${o.optString("certId")}\nTemplate: ${o.optString("template")}" +
+                    checkNote
+            }
+        }
+        // Not in local history: still decode the QR payload for the checker.
+        if (fieldsMap.containsKey("name")) {
+            val d = CertData().apply {
+                certId = fieldsMap["id"] ?: ""; recipient = fieldsMap["name"] ?: ""
+                org = fieldsMap["org"] ?: ""; course = fieldsMap["course"] ?: ""
+                date = fieldsMap["date"] ?: ""
+            }
+            val ok = fieldsMap["check"]?.equals(checksum(d), true) == true
+            return (if (ok) "QR checksum valid (issued elsewhere / history cleared)\n"
+                    else "QR checksum INVALID — data may be tampered\n") +
+                "Name: ${d.recipient}\nOrganization: ${d.org}\nCourse: ${d.course}\n" +
+                "Date: ${d.date}\nCertificate ID: ${d.certId}"
+        }
+        return "NOT FOUND — no issued certificate with ID \"$id\" on this device."
+    }
+
+    // ================= MORE screen =================
+    private fun buildMore(): View {
+        val col = vCol().apply { setPadding(0, dp(4), 0, dp(26)) }
+        screenTitle(col, "More", "Profiles, history & verify",
+            "Saved organizations, issued certificates, QR verification, backup and appearance.")
+        moreCol = vCol()
+        col.addView(moreCol)
+        rebuildMore()
+        return scrollScreen(col)
+    }
+
+    private fun rebuildMore() {
+        if (!::moreCol.isInitialized) return
+        moreCol.removeAllViews()
+        // appearance
+        val appearance = card()
+        sectionHead(appearance, "Appearance", "Dark mode")
+        appearance.addView(toggleRow("Dark mode", "Easier on the eyes at night. Applies to the whole app.",
+            darkMode) {
+            prefs().edit().putBoolean("dark", !darkMode).apply()
+            recreate()
+        })
+        moreCol.addView(appearance)
+        // profiles
+        val profiles = card()
+        sectionHead(profiles, "Organization profiles", "Save once, reuse forever",
+            "Logo(s), signatures, template, wording and every setting in one tap.")
+        val nameField = EditText(this).apply {
+            hint = "Profile name e.g. ${data().org.ifBlank { "My Institute" }}"
+            textSize = 15f; setTextColor(ink); setHintTextColor(faint)
+            setPadding(dp(14), dp(12), dp(14), dp(12)); minHeight = dp(52)
+            background = rounded(fieldBg, 12, border)
+            contentDescription = "profile-name"
+        }
+        profiles.addView(nameField.apply { layoutParams = lp(-1, -2, t = 14) })
+        profiles.addView(primaryBtn("Save current as profile", "check") {
+            saveProfile(nameField.text?.toString()?.trim() ?: "")
+        }.apply { layoutParams = lp(-1, dp(54), t = 10) })
+        val saved = listProfiles()
+        if (saved.isEmpty()) profiles.addView(tv("No profiles saved yet.", 13f, muted)
+            .apply { setPadding(0, dp(12), 0, 0) })
+        saved.forEach { meta ->
+            val row = hRow().apply { setPadding(0, dp(12), 0, 0) }
+            val texts = vCol().apply { layoutParams = lp(0, -2, weight = 1f, r = 8) }
+            texts.addView(tv(meta.optString("name"), 15f, navy, true))
+            texts.addView(tv(
+                java.text.SimpleDateFormat("d MMM yyyy, h:mm a", java.util.Locale.ENGLISH)
+                    .format(java.util.Date(meta.optLong("when"))),
+                12f, muted).apply { setPadding(0, dp(2), 0, 0) })
+            row.addView(texts)
+            row.addView(appBtn("Load", null, BtnStyle.PRIMARY, small = true) { loadProfile(meta) }
+                .apply { layoutParams = lp(dp(84), dp(48), r = 8) })
+            row.addView(appBtn("Delete", null, BtnStyle.DANGER, small = true) {
+                File(profilesDir(), meta.optString("dir")).deleteRecursively()
+                toast("Profile deleted"); rebuildMore()
+            }.apply { layoutParams = lp(dp(92), dp(48)) })
+            profiles.addView(row)
+        }
+        moreCol.addView(profiles)
+        // verify
+        val verify = card()
+        sectionHead(verify, "Verify", "Check a certificate",
+            "Scan the QR with any camera app, paste its text here — or type the certificate ID.")
+        val verifyField = EditText(this).apply {
+            hint = "Paste QR text or certificate ID e.g. CM-2026-001"
+            textSize = 14f; setTextColor(ink); setHintTextColor(faint)
+            setPadding(dp(14), dp(12), dp(14), dp(12)); minLines = 3
+            gravity = Gravity.TOP
+            background = rounded(fieldBg, 12, border)
+            contentDescription = "verify-input"
+        }
+        verify.addView(verifyField.apply { layoutParams = lp(-1, -2, t = 14) })
+        val verifyResult = tv("", 13.5f, ink, lineMul = 1.5f).apply {
+            setPadding(0, dp(12), 0, 0); contentDescription = "verify-result"
+        }
+        verify.addView(primaryBtn("Verify certificate", "check") {
+            verifyResult.text = verifyInput(verifyField.text?.toString() ?: "")
+        }.apply { layoutParams = lp(-1, dp(54), t = 10) })
+        verify.addView(verifyResult)
+        moreCol.addView(verify)
+        // history
+        val history = card()
+        sectionHead(history, "History", "Issued certificates",
+            "Every download/share is recorded here. Re-download or share again anytime.")
+        val arr = readHistory()
+        if (arr.length() == 0) history.addView(tv("Nothing issued yet — download or share a certificate first.",
+            13f, muted).apply { setPadding(0, dp(12), 0, 0) })
+        for (i in 0 until minOf(arr.length(), 30)) {
+            val o = arr.optJSONObject(i) ?: continue
+            val row = hRow(Gravity.TOP).apply { setPadding(0, dp(12), 0, 0) }
+            val imgFile = File(File(filesDir, "history"), "${o.optString("id")}.png")
+            val thumbBox = FrameLayout(this).apply {
+                background = rounded(fieldBg, 10, border)
+                layoutParams = lp(dp(76), dp(54), r = 11)
+            }
+            if (imgFile.exists()) thumbBox.addView(ImageView(this).apply {
+                setImageBitmap(BitmapFactory.decodeFile(imgFile.absolutePath))
+                scaleType = ImageView.ScaleType.FIT_XY
+                layoutParams = FrameLayout.LayoutParams(-1, -1)
+            })
+            row.addView(thumbBox)
+            val texts = vCol().apply { layoutParams = lp(0, -2, weight = 1f, r = 8) }
+            texts.addView(tv(o.optString("recipient"), 14.5f, navy, true).apply {
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            texts.addView(tv("${o.optString("certId")} · ${o.optString("course")}",
+                12f, muted).apply {
+                setPadding(0, dp(2), 0, 0); maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            row.addView(texts)
+            row.addView(appBtn("PNG", "download", BtnStyle.TONAL, small = true) {
+                if (imgFile.exists()) saveFile(
+                    "${safe(o.optString("recipient"))}-certificate.png", "image/png") { out, _, _ ->
+                    imgFile.inputStream().use { it.copyTo(out) }
+                } else toast("Image no longer stored")
+            }.apply { layoutParams = lp(dp(84), dp(48)) })
+            history.addView(row)
+        }
+        if (arr.length() > 0) history.addView(appBtn("Clear history", null, BtnStyle.DANGER, small = true) {
+            File(filesDir, "history").deleteRecursively()
+            historyFile().delete(); rebuildMore(); toast("History cleared")
+        }.apply { layoutParams = lp(-1, dp(48), t = 14) })
+        moreCol.addView(history)
+        // backup
+        val backup = card()
+        sectionHead(backup, "Backup", "Export / restore everything",
+            "Profiles, history, favourites and ID sequence in one file. Keep it safe.")
+        val backupRow = hRow().apply { setPadding(0, dp(14), 0, 0) }
+        backupRow.addView(appBtn("Export backup", "download", BtnStyle.PRIMARY, small = true) {
+            exportBackup()
+        }.apply { layoutParams = lp(0, dp(48), weight = 1f, r = 6) })
+        backupRow.addView(appBtn("Restore backup", "upload", BtnStyle.SECONDARY, small = true) {
+            pick(108, "*/*")
+        }.apply { layoutParams = lp(0, dp(48), weight = 1f, l = 6) })
+        backup.addView(backupRow)
+        moreCol.addView(backup)
+        moreCol.addView(tv("CertificateMitra v4.0 · 40 templates · QR verify · Profiles · History",
+            11.5f, faint).apply {
+            gravity = Gravity.CENTER; setPadding(dp(24), dp(14), dp(24), 0)
+        })
+    }
+
     // ================= file flows (v1, preserved) =================
-    private fun safe(s: String) =
-        s.ifBlank { "certificate" }.replace(Regex("[^A-Za-z0-9_-]+"), "-").trim('-')
+    private fun safe(s: String): String {
+        val cleaned = s.trim().replace(Regex("[^\\p{L}\\p{N}_-]+"), "-").trim('-')
+        return cleaned.ifBlank { "certificate" }.take(80)
+    }
 
     private fun pick(code: Int, type: String) {
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -1969,93 +2906,200 @@ class MainActivity : Activity() {
         return "file"
     }
 
+    private fun readCappedUri(uri: Uri, maxMb: Int): ByteArray =
+        contentResolver.openInputStream(uri)!!.use {
+            BatchParser.readCapped(it, maxMb * 1024 * 1024)
+        }
+
+    /** All file reading/parsing/decoding happens off the UI thread with
+     *  hard size caps — no ANR, no OOM from a huge file. */
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
         val uri = data?.data ?: data?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri ?: return
-        try {
-            when (requestCode) {
-                101 -> {
-                    val uris = mutableListOf<Uri>()
-                    data?.clipData?.let { clip ->
-                        for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { uris.add(it) }
-                    }
-                    if (uris.isEmpty()) data?.data?.let { uris.add(it) }
-                    val defaults = listOf(0.50f to 0.11f, 0.16f to 0.11f, 0.84f to 0.11f,
-                        0.16f to 0.88f, 0.50f to 0.88f, 0.84f to 0.88f)
-                    var added = 0
-                    for (u in uris) {
-                        if (logos.size >= 6) break
-                        val bytes = contentResolver.openInputStream(u)?.readBytes() ?: continue
-                        val bmp = decodeImage(bytes, 1200) ?: continue
-                        val pos = defaults[logos.size.coerceIn(0, defaults.lastIndex)]
-                        logos.add(LogoItem(bmp, fileName(u), pos.first, pos.second,
-                            if (logos.isEmpty()) 0.16f else 0.13f))
-                        added++
-                    }
-                    if (added == 0) { toast("Could not read logo image"); return }
-                    uploadStatus.text = "$added logo${if (added == 1) "" else "s"} added — place each with its sliders"
-                    rebuildUploads(); refreshPreview()
-                }
-                102, 103, 105 -> {
-                    val bytes = contentResolver.openInputStream(uri)!!.readBytes()
-                    if (requestCode == 102 || requestCode == 103) {
-                        val isPng = bytes.size > 8 && bytes[0] == 0x89.toByte() &&
-                            bytes[1] == 'P'.code.toByte() && bytes[2] == 'N'.code.toByte() &&
-                            bytes[3] == 'G'.code.toByte()
-                        if (!isPng) { toast("Signature must be a PNG file only"); return }
-                    }
-                    // Decode downsampled (never full camera resolution) and
-                    // honour EXIF rotation, so phone photos are not sideways
-                    // and large uploads cannot OOM the app.
-                    val maxDim = if (requestCode == 105) 1920 else 1200
-                    val bmp = decodeImage(bytes, maxDim)
-                        ?: run { toast("Could not read image"); return }
-                    val name = fileName(uri)
-                    when (requestCode) {
-                        102 -> { sig1 = bmp; sig1Name = name }
-                        103 -> { sig2 = bmp; sig2Name = name }
-                        else -> { bgImage = bmp; bgName = name }
-                    }
-                    uploadStatus.text = "Loaded: $name"
-                    rebuildUploads(); rebuildBgControls(); refreshPreview()
-                }
-                104 -> {
-                    val name = fileName(uri)
-                    batchRows = contentResolver.openInputStream(uri)!!.use {
-                        BatchParser.parse(it, name)
-                    }
-                    batchFileName = name
-                    rebuildBatch()
-                    toast("${batchRows.size} rows loaded")
-                }
-                201 -> {
-                    val producer = pendingSave ?: return; pendingSave = null
-                    Thread {
-                        try {
-                            contentResolver.openOutputStream(uri)!!.use { producer(it) }
-                            runOnUiThread { toast("Saved successfully") }
-                        } catch (e: Exception) {
-                            runOnUiThread { toast("Save failed: ${e.message}") }
+        if (requestCode == 201) { runPendingSave(uri); return }
+        toast("Loading file…")
+        Thread {
+            try {
+                when (requestCode) {
+                    101 -> {
+                        val uris = mutableListOf<Uri>()
+                        data?.clipData?.let { clip ->
+                            for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { uris.add(it) }
                         }
-                    }.start()
+                        if (uris.isEmpty()) data?.data?.let { uris.add(it) }
+                        val decoded = uris.take(6).mapNotNull { u ->
+                            try {
+                                val bmp = decodeImage(readCappedUri(u, 15), 1200)
+                                if (bmp == null) null else bmp to fileName(u)
+                            } catch (e: Exception) { null }
+                        }
+                        runOnUiThread {
+                            val defaults = listOf(0.50f to 0.11f, 0.16f to 0.11f, 0.84f to 0.11f,
+                                0.16f to 0.88f, 0.50f to 0.88f, 0.84f to 0.88f)
+                            var added = 0
+                            for ((bmp, name) in decoded) {
+                                if (logos.size >= 6) break
+                                val pos = defaults[logos.size.coerceIn(0, defaults.lastIndex)]
+                                logos.add(LogoItem(bmp, name, pos.first, pos.second,
+                                    if (logos.isEmpty()) 0.16f else 0.13f))
+                                added++
+                            }
+                            if (added == 0) { toast("Could not read logo image (max 15 MB)"); return@runOnUiThread }
+                            uploadStatus.text = "$added logo${if (added == 1) "" else "s"} added — place each with its sliders"
+                            rebuildUploads(); refreshPreview()
+                        }
+                    }
+                    102, 103, 105, 106 -> {
+                        val bytes = readCappedUri(uri, 15)
+                        if (requestCode == 102 || requestCode == 103) {
+                            val isPng = bytes.size > 8 && bytes[0] == 0x89.toByte() &&
+                                bytes[1] == 'P'.code.toByte() && bytes[2] == 'N'.code.toByte() &&
+                                bytes[3] == 'G'.code.toByte()
+                            if (!isPng) {
+                                runOnUiThread { toast("Signature must be a PNG file only") }
+                                return@Thread
+                            }
+                        }
+                        val maxDim = if (requestCode == 105) 1920 else 1200
+                        val bmp = decodeImage(bytes, maxDim)
+                        val name = fileName(uri)
+                        runOnUiThread {
+                            if (bmp == null) { toast("Could not read image"); return@runOnUiThread }
+                            when (requestCode) {
+                                102 -> { sig1 = bmp; sig1Name = name }
+                                103 -> { sig2 = bmp; sig2Name = name }
+                                106 -> { watermarkImage = bmp; watermarkName = name }
+                                else -> { bgImage = bmp; bgName = name }
+                            }
+                            uploadStatus.text = "Loaded: $name"
+                            rebuildUploads(); rebuildBgControls(); rebuildV4(); refreshPreview()
+                        }
+                    }
+                    104 -> {
+                        val name = fileName(uri)
+                        val rows = contentResolver.openInputStream(uri)!!.use {
+                            BatchParser.parse(it, name)
+                        }
+                        val warnings = BatchParser.lastWarnings
+                        runOnUiThread {
+                            batchRows = rows; batchFileName = name
+                            batchWarnings = warnings
+                            rebuildBatch()
+                            val dups = duplicateSummary()
+                            toast("${rows.size} rows loaded" +
+                                if (dups.isNotBlank()) " — warning: $dups" else "")
+                            if (warnings.isNotEmpty())
+                                AlertDialog.Builder(this@MainActivity)
+                                    .setTitle("Check your file")
+                                    .setMessage(warnings.joinToString("\n\n"))
+                                    .setPositiveButton("OK", null).show()
+                        }
+                    }
+                    107 -> {
+                        val bytes = readCappedUri(uri, 10)
+                        val name = fileName(uri)
+                        val lower = name.lowercase()
+                        if (!lower.endsWith(".ttf") && !lower.endsWith(".otf"))
+                            throw IllegalArgumentException("Font file must be .ttf or .otf")
+                        val file = File(filesDir, "custom-font.bin")
+                        file.writeBytes(bytes)
+                        val face = try { Typeface.createFromFile(file) }
+                            catch (e: Exception) { null }
+                        if (face == null) {
+                            file.delete()
+                            throw IllegalArgumentException("Could not read that font file")
+                        }
+                        runOnUiThread {
+                            customFont = face; customFontName = name
+                            prefs().edit().putString("customFontName", name).apply()
+                            rebuildV4(); refreshPreview()
+                            toast("Custom font applied: $name")
+                        }
+                    }
+                    108 -> {
+                        val bytes = readCappedUri(uri, 25)
+                        runOnUiThread {
+                            try { importBackup(bytes) }
+                            catch (e: Exception) { toast("Restore failed: ${e.message}") }
+                        }
+                    }
                 }
+            } catch (e: OutOfMemoryError) {
+                runOnUiThread { toast("File too large for this device — try a smaller file") }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Error: ${e.message}") }
             }
-        } catch (e: Exception) { toast("Error: ${e.message}") }
+        }.start()
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
-    private fun saveFile(name: String, mime: String, producer: (OutputStream) -> Unit) {
+    private fun saveFile(name: String, mime: String,
+                         history: List<BatchItem> = emptyList(),
+                         producer: (OutputStream, (Int, Int) -> Unit, () -> Boolean) -> Unit) {
         pendingSave = producer
+        pendingHistory = history
         startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE); type = mime
             putExtra(Intent.EXTRA_TITLE, name)
         }, 201)
     }
 
+    private fun runPendingSave(uri: Uri) {
+        val producer = pendingSave ?: return; pendingSave = null
+        val history = pendingHistory; pendingHistory = emptyList()
+        exportCancelled.set(false)
+        val col = vCol().apply { setPadding(dp(24), dp(18), dp(24), dp(8)) }
+        progressLabel = tv("Preparing…", 14f, ink, true)
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; progress = 0; layoutParams = lp(-1, dp(18), t = 12)
+        }
+        col.addView(progressLabel); col.addView(progressBar)
+        progressDialog = AlertDialog.Builder(this)
+            .setTitle("Generating certificates")
+            .setView(col)
+            .setNegativeButton("Cancel") { _, _ -> exportCancelled.set(true) }
+            .setCancelable(false)
+            .show()
+        Thread {
+            try {
+                contentResolver.openOutputStream(uri)!!.use { out ->
+                    producer(out, { done, total ->
+                        runOnUiThread {
+                            progressBar?.max = maxOf(1, total)
+                            progressBar?.progress = done
+                            progressLabel?.text = if (total > 1)
+                                "Certificate $done of $total" else "Writing file…"
+                        }
+                    }, { exportCancelled.get() })
+                }
+                runOnUiThread {
+                    progressDialog?.dismiss(); progressDialog = null
+                    toast("Saved successfully")
+                    if (history.isNotEmpty()) recordHistory(history)
+                }
+            } catch (e: java.util.concurrent.CancellationException) {
+                runOnUiThread {
+                    progressDialog?.dismiss(); progressDialog = null
+                    toast("Export cancelled — the partial file can be deleted")
+                }
+            } catch (e: OutOfMemoryError) {
+                runOnUiThread {
+                    progressDialog?.dismiss(); progressDialog = null
+                    toast("Out of memory — try a smaller batch")
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    progressDialog?.dismiss(); progressDialog = null
+                    toast("Save failed: ${e.message}")
+                }
+            }
+        }.start()
+    }
+
     private fun saveAsset(name: String, mime: String) =
-        saveFile(name, mime) { out -> assets.open(name).use { it.copyTo(out) } }
+        saveFile(name, mime) { out, _, _ -> assets.open(name).use { it.copyTo(out) } }
 
     private fun decodeImage(bytes: ByteArray, maxDim: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -2086,58 +3130,160 @@ class MainActivity : Activity() {
         } catch (e: Exception) { bmp }
     }
 
-    /** Streams one rendered page at a time; batch PDF never holds every
-     *  certificate bitmap (or the whole PDF) in memory. */
-    private fun writePdf(out: OutputStream, items: List<CertData>,
-                         snap: (CertData, Int, Int) -> Bitmap) {
+    /** Streams one rendered page at a time. Print-ready = A4 landscape
+     *  with 3mm bleed (page 859x612pt) + crop marks. */
+    private fun writePdf(out: OutputStream, items: List<BatchItem>,
+                         snap: RenderSnap,
+                         progress: (Int, Int) -> Unit = { _, _ -> },
+                         cancelled: () -> Boolean = { false }) {
         val doc = PdfDocument()
         try {
-            items.forEachIndexed { i, d ->
-                val bmp = snap(d, 1754, 1240)
-                val page = doc.startPage(PdfDocument.PageInfo.Builder(842, 595, i + 1).create())
-                page.canvas.drawBitmap(bmp, null, RectF(0f, 0f, 842f, 595f),
+            val bleed = if (printReady) 9 else 0
+            val pageW = 842 + bleed * 2; val pageH = 595 + bleed * 2
+            items.forEachIndexed { i, item ->
+                if (cancelled()) throw java.util.concurrent.CancellationException()
+                val bmp = snap(item, 1754, 1240)
+                val page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, i + 1).create())
+                val canvas = page.canvas
+                canvas.drawBitmap(bmp, null,
+                    RectF(0f, 0f, pageW.toFloat(), pageH.toFloat()),
                     Paint(Paint.FILTER_BITMAP_FLAG))
-                doc.finishPage(page); bmp.recycle()
+                bmp.recycle()
+                if (printReady) {
+                    val mark = Paint().apply {
+                        color = Color.BLACK; strokeWidth = 0.7f; style = Paint.Style.STROKE
+                    }
+                    val len = 14f; val gap = 3f
+                    // crop marks at the trim corners (inset = bleed)
+                    for ((cx, cy, sx, sy) in listOf(
+                        listOf(bleed.toFloat(), bleed.toFloat(), -1f, -1f),
+                        listOf(pageW - bleed.toFloat(), bleed.toFloat(), 1f, -1f),
+                        listOf(bleed.toFloat(), pageH - bleed.toFloat(), -1f, 1f),
+                        listOf(pageW - bleed.toFloat(), pageH - bleed.toFloat(), 1f, 1f))) {
+                        canvas.drawLine(cx + sx * gap, cy, cx + sx * (gap + len), cy, mark)
+                        canvas.drawLine(cx, cy + sy * gap, cx, cy + sy * (gap + len), mark)
+                    }
+                }
+                doc.finishPage(page)
+                progress(i + 1, items.size)
             }
             doc.writeTo(out)
         } finally { doc.close() }
     }
 
-    private fun batchData(row: Map<String, String>): CertData {
+    private fun templateIndexFor(value: String?): Int {
+        val v = value?.trim().orEmpty()
+        if (v.isBlank()) return templateIdx
+        v.toIntOrNull()?.let { if (it in 1..Templates.all.size) return it - 1 }
+        val exact = Templates.all.indexOfFirst { it.name.equals(v, true) }
+        if (exact >= 0) return exact
+        val partial = Templates.all.indexOfFirst { it.name.contains(v, true) }
+        return if (partial >= 0) partial else templateIdx
+    }
+
+    private fun logosFor(value: String?): List<LogoPlacement> {
+        val v = value?.trim().orEmpty()
+        if (v.isBlank()) return logoPlacements()
+        if (v.equals("none", true) || v == "0") return emptyList()
+        val wanted = v.split(",", ";", " ").map { it.trim() }.filter { it.isNotBlank() }
+        val picked = mutableListOf<LogoPlacement>()
+        for (w in wanted) {
+            val byNumber = w.toIntOrNull()?.let { logos.getOrNull(it - 1) }
+            val byName = logos.firstOrNull { it.name.equals(w, true) || it.name.contains(w, true) }
+            val item = byNumber ?: byName
+            if (item != null) picked.add(LogoPlacement(item.bitmap, item.x, item.y, item.size, item.plate))
+        }
+        return if (picked.isEmpty()) logoPlacements() else picked
+    }
+
+    private fun batchItem(row: Map<String, String>, autoIdOffset: Int): BatchItem {
         val d = data()
         row["name"]?.takeIf { it.isNotBlank() }?.let { d.recipient = it }
         row["course"]?.takeIf { it.isNotBlank() }?.let { d.course = it }
         row["achievement"]?.takeIf { it.isNotBlank() }?.let { d.achievement = it }
         row["date"]?.takeIf { it.isNotBlank() }?.let { d.date = it }
-        row["certificate_id"]?.takeIf { it.isNotBlank() }?.let { d.certId = it }
+        val rowId = row["certificate_id"]?.takeIf { it.isNotBlank() }
+        // Blank IDs never duplicate the editor ID: unique sequence instead.
+        d.certId = rowId ?: if (autoId) peekAutoId(autoIdOffset)
+            else "CM-${autoIdOffset + 1}"
         row["signatory_name"]?.takeIf { it.isNotBlank() }?.let { d.sign1Name = it }
         row["signatory_title"]?.takeIf { it.isNotBlank() }?.let { d.sign1Title = it }
-        return d
+        return BatchItem(d, templateIndexFor(row["template"]), logosFor(row["logo"]),
+            row["email"]?.trim() ?: "",
+            row["expiry_date"]?.takeIf { it.isNotBlank() })
+    }
+
+    private fun batchItems(): List<BatchItem> {
+        var autoCount = 0
+        val items = batchRows.map { row ->
+            val needsAuto = row["certificate_id"].isNullOrBlank() && autoId
+            val item = batchItem(row, autoCount)
+            if (needsAuto) autoCount++
+            item
+        }
+        commitAutoIds(autoCount)
+        return items
+    }
+
+    private fun duplicateSummary(): String {
+        if (batchRows.isEmpty()) return ""
+        val names = batchRows.map { it["name"]?.trim()?.lowercase() ?: "" }
+            .filter { it.isNotBlank() }
+        val dupNames = names.groupBy { it }.filter { it.value.size > 1 }
+        val ids = batchRows.map { it["certificate_id"]?.trim()?.lowercase() ?: "" }
+            .filter { it.isNotBlank() }
+        val dupIds = ids.groupBy { it }.filter { it.value.size > 1 }
+        val parts = mutableListOf<String>()
+        if (dupNames.isNotEmpty()) parts.add(
+            "${dupNames.values.sumOf { it.size }} rows share ${dupNames.size} duplicate name(s)")
+        if (dupIds.isNotEmpty()) parts.add(
+            "${dupIds.values.sumOf { it.size }} rows share ${dupIds.size} duplicate certificate ID(s)")
+        return parts.joinToString("; ")
+    }
+
+    private fun confirmDuplicatesThen(action: () -> Unit) {
+        val dups = duplicateSummary()
+        if (dups.isBlank()) { action(); return }
+        AlertDialog.Builder(this)
+            .setTitle("Duplicates found")
+            .setMessage("$dups.\n\nGenerate anyway? Duplicate IDs will print on multiple certificates.")
+            .setPositiveButton("Generate anyway") { _, _ -> action() }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun batchZip() {
         if (batchRows.isEmpty()) { toast("Upload an Excel/CSV file first"); return }
-        val items = batchRows.map { batchData(it) }; val snap = snapshotRenderer()
-        saveFile("CertificateMitra-batch.zip", "application/zip") { out ->
-            val zip = ZipOutputStream(out)
-            val used = mutableSetOf<String>()
-            items.forEachIndexed { i, d ->
-                var name = "${safe(d.certId)}-${safe(d.recipient)}.png"
-                if (!used.add(name)) name = "${i + 1}-$name"
-                zip.putNextEntry(ZipEntry(name))
-                val bmp = snap(d, 1754, 1240)
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, zip); bmp.recycle()
-                zip.closeEntry()
+        confirmDuplicatesThen {
+            val items = batchItems(); val snap = snapshotRenderer()
+            saveFile("CertificateMitra-batch.zip", "application/zip", items) { out, progress, cancelled ->
+                val zip = ZipOutputStream(out)
+                val used = mutableSetOf<String>()
+                items.forEachIndexed { i, item ->
+                    if (cancelled()) throw java.util.concurrent.CancellationException()
+                    var name = "${safe(item.data.certId)}-${safe(item.data.recipient)}.png"
+                    var suffix = 2
+                    while (!used.add(name)) {
+                        name = "${safe(item.data.certId)}-${safe(item.data.recipient)}-${suffix++}.png"
+                    }
+                    zip.putNextEntry(ZipEntry(name))
+                    val bmp = snap(item, 1754, 1240)
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, zip); bmp.recycle()
+                    zip.closeEntry()
+                    progress(i + 1, items.size)
+                }
+                zip.finish(); zip.flush()
             }
-            zip.finish(); zip.flush()
         }
     }
 
     private fun batchPdf() {
         if (batchRows.isEmpty()) { toast("Upload an Excel/CSV file first"); return }
-        val items = batchRows.map { batchData(it) }; val snap = snapshotRenderer()
-        saveFile("CertificateMitra-batch.pdf", "application/pdf") { out ->
-            writePdf(out, items, snap)
+        confirmDuplicatesThen {
+            val items = batchItems(); val snap = snapshotRenderer()
+            saveFile("CertificateMitra-batch.pdf", "application/pdf", items) { out, progress, cancelled ->
+                writePdf(out, items, snap, progress, cancelled)
+            }
         }
     }
 }
@@ -2244,6 +3390,10 @@ class IconView(context: android.content.Context, private val kind: String,
                 canvas.drawPath(path, paint)
                 line(3.5f, 20.5f, 20.5f, 20.5f)
             }
+            "share" -> {
+                circle(6f, 12f, 2.6f); circle(17.5f, 5.5f, 2.6f); circle(17.5f, 18.5f, 2.6f)
+                line(8.3f, 10.8f, 15.2f, 6.7f); line(8.3f, 13.2f, 15.2f, 17.3f)
+            }
             "expand" -> {
                 canvas.drawPath(p(4f, 9f, 4f, 4f, 9f, 4f), paint)
                 canvas.drawPath(p(15f, 4f, 20f, 4f, 20f, 9f), paint)
@@ -2279,16 +3429,23 @@ class HeroDecorView(context: android.content.Context) : View(context) {
             paint.alpha = 30 - i * 6
             canvas.drawCircle(bx, by, (40 + i * 30) * resources.displayMetrics.density, paint)
         }
-        // hairline diamond row under the top edge
-        paint.alpha = 90; paint.style = Paint.Style.FILL
-        val d = resources.displayMetrics.density
-        var x = 22f * d
-        while (x < w - 20f * d) {
-            canvas.save(); canvas.translate(x, 10f * d); canvas.rotate(45f)
-            canvas.drawRect(-2.2f * d, -2.2f * d, 2.2f * d, 2.2f * d, paint)
-            canvas.restore()
-            x += 18f * d
-        }
         paint.alpha = 255
+    }
+}
+
+/** Serves shared certificate PNGs from internal storage (no androidx needed). */
+class ShareProvider : android.content.ContentProvider() {
+    override fun onCreate() = true
+    override fun query(uri: Uri, p: Array<String>?, s: String?, a: Array<String>?, o: String?) = null
+    override fun getType(uri: Uri) = "image/png"
+    override fun insert(uri: Uri, values: android.content.ContentValues?) = null
+    override fun delete(uri: Uri, s: String?, a: Array<String>?) = 0
+    override fun update(uri: Uri, v: android.content.ContentValues?, s: String?, a: Array<String>?) = 0
+    override fun openFile(uri: Uri, mode: String): android.os.ParcelFileDescriptor {
+        val name = (uri.lastPathSegment ?: "").replace(Regex("[^A-Za-z0-9._-]"), "")
+        val file = java.io.File(java.io.File(context!!.filesDir, "shared"), name)
+        if (!file.exists()) throw java.io.FileNotFoundException(name)
+        return android.os.ParcelFileDescriptor.open(file,
+            android.os.ParcelFileDescriptor.MODE_READ_ONLY)
     }
 }

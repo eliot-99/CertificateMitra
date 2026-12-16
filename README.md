@@ -12,6 +12,9 @@ Professional certificate generator for organizations — Android, native Kotlin.
 - Demo batch Excel/CSV included in app and website
 - On-device only, no account
 
+## v4.0
+QR verification + in-app verify, organization profiles, history/re-download, custom font + Bengali/Hindi, per-field text drag/size, watermark text/image, print-ready A4 bleed/crop PDF, WhatsApp/email share per recipient, duplicate warnings, auto ID sequence, undo/redo, favourites/recent, batch progress+cancel, expiry, dark mode, backup/restore. Edge fixes: file-size caps, background parse/decode, unclosed-quote and formula-cell warnings, unique blank IDs, saved state/draft.
+
 ## v3.0 templates and placement controls
 
 40 structurally distinct original templates, multiple organization logos with per-logo placement/size, and background pan/zoom framing.
@@ -24,10 +27,10 @@ Professional certificate generator for organizations — Android, native Kotlin.
 - Single/batch PNG, PDF and ZIP export streams one certificate at a time from a click-time snapshot.
 
 ## Batch format
-`name,course,achievement,date,certificate_id,signatory_name,signatory_title` — name required, one row per certificate.
+`name,course,achievement,date,certificate_id,signatory_name,signatory_title,email,template,logo,expiry_date` — name required, one row per certificate.
 
 ## Build
 `bash native/build.sh` (manual aapt2 + Kotlin + d8 toolchain, no Gradle)
 `bash robo-test/run.sh` renders all 40 templates and tests Excel/CSV parsing (including Excel BOM CSV and real Excel date cells).
 
-Version: 3.0
+Version: 4.0

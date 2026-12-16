@@ -43,6 +43,21 @@ data class Template(
 /** User background framing: focal point (0..1) + zoom (>=1, cover-safe). */
 data class BgTransform(val focalX: Float = 0.5f, val focalY: Float = 0.5f, val zoom: Float = 1f)
 
+/** Per-field text adjustment: offset as fraction of W/H, size multiplier. */
+data class FieldAdjust(val dx: Float = 0f, val dy: Float = 0f, val scale: Float = 1f)
+
+/** v4 render extras: QR verification, watermark, custom font, per-field
+ *  text position/size, expiry line. All defaulted; old calls unchanged. */
+data class RenderOptions(
+    val qrPayload: String? = null,
+    val watermarkText: String = "",
+    val watermarkImage: Bitmap? = null,
+    val watermarkOpacity: Float = 0.14f,
+    val customFont: Typeface? = null,
+    val adjusts: Map<String, FieldAdjust> = emptyMap(),
+    val expiry: String = ""
+)
+
 /** One organization logo placed by centre (0..1 of certificate) + width fraction. */
 data class LogoPlacement(
     val bitmap: Bitmap, val x: Float = 0.5f, val y: Float = 0.11f,
@@ -100,7 +115,8 @@ private class Ctx(
     val accentOverridden: Boolean, val logo: Bitmap?, val sig1: Bitmap?,
     val sig2: Bitmap?, val badge: Bitmap?, val fontStyle: Int,
     val w: Int, val h: Int, val bgImage: Bitmap? = null, val bgOpacity: Float = 0f,
-    val logos: List<LogoPlacement> = emptyList(), val bgTransform: BgTransform = BgTransform()
+    val logos: List<LogoPlacement> = emptyList(), val bgTransform: BgTransform = BgTransform(),
+    val opts: RenderOptions = RenderOptions()
 ) {
     val W = w.toFloat(); val H = h.toFloat()
     val hasBg = bgImage != null && bgOpacity > 0f
@@ -118,10 +134,27 @@ private class Ctx(
     val script = Typeface.create("cursive", Typeface.BOLD)
 
     /** Layout-preferred heading font, unless the user picked Sans/Mono. */
-    fun head(pref: Typeface) = when (fontStyle) { 1 -> sansB; 2 -> monoB; else -> pref }
-    fun bodyF(pref: Typeface) = when (fontStyle) { 1 -> sans; 2 -> Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL); else -> pref }
-    /** Script is used for the recipient name only when fontStyle == 3. */
-    fun nameF(pref: Typeface) = when (fontStyle) { 1 -> sansB; 2 -> monoB; 3 -> script; else -> pref }
+    private fun custom(bold: Boolean): Typeface? =
+        opts.customFont?.let { if (bold) Typeface.create(it, Typeface.BOLD) else it }
+    fun head(pref: Typeface) = custom(true) ?: when (fontStyle) { 1, 4, 5 -> sansB; 2 -> monoB; else -> pref }
+    fun bodyF(pref: Typeface) = custom(false) ?: when (fontStyle) { 1, 4, 5 -> sans; 2 -> Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL); else -> pref }
+    /** Script is used for the recipient name only when fontStyle == 3.
+     *  4 = Bengali, 5 = Hindi: sans stack with platform Noto fallback. */
+    fun nameF(pref: Typeface) = custom(true) ?: when (fontStyle) { 1, 4, 5 -> sansB; 2 -> monoB; 3 -> script; else -> pref }
+    /** Which logical field a drawn string belongs to (for drag/size adjust). */
+    fun fieldKey(s: String): String? {
+        val v = s.trim()
+        return when {
+            v.isEmpty() -> null
+            v.equals(d.recipient.trim(), true) -> "recipient"
+            v.equals(d.title.trim(), true) -> "title"
+            v.equals(d.org.trim(), true) -> "org"
+            v.equals(d.course.trim(), true) -> "course"
+            v.equals(d.achievement.trim(), true) -> "achievement"
+            v.equals(d.date.trim(), true) -> "date"
+            else -> null
+        }
+    }
 
     fun mix(a: Int, b: Int, f: Float): Int {
         val g = f.coerceIn(0f, 1f)
@@ -170,9 +203,12 @@ private class Ctx(
     fun txt(s: String, x: Float, y: Float, size: Float, color: Int, font: Typeface,
             align: Paint.Align = Paint.Align.CENTER, spacing: Float = 0f, maxW: Float = 0f, a: Int = 255): Float {
         if (s.isBlank()) return size
-        val sz = if (maxW > 0f) fit(s, maxW, size, font, spacing) else size
+        val adj = fieldKey(s)?.let { opts.adjusts[it] }
+        val scaled = size * (adj?.scale?.coerceIn(0.5f, 2f) ?: 1f)
+        val sz = if (maxW > 0f) fit(s, maxW, scaled, font, spacing) else scaled
         fill(color, a); p.textSize = sz; p.typeface = font; p.textAlign = align; p.letterSpacing = spacing
-        c.drawText(s, x, y, p); p.letterSpacing = 0f; p.alpha = 255
+        c.drawText(s, x + (adj?.dx ?: 0f) * W, y + (adj?.dy ?: 0f) * H, p)
+        p.letterSpacing = 0f; p.alpha = 255
         return sz
     }
 
@@ -190,7 +226,10 @@ private class Ctx(
     fun body(x: Float, y: Float, maxW: Float, size: Float, color: Int, font: Typeface,
              align: Paint.Align = Paint.Align.CENTER, maxLines: Int = 3, lineH: Float = H * 0.034f, a: Int = 235): Float {
         if (d.body.isBlank()) return y
-        var sz = size; var lines = wrap(d.body, maxW, sz, font)
+        val adj = opts.adjusts["body"]
+        val bx = x + (adj?.dx ?: 0f) * W; val by = y + (adj?.dy ?: 0f) * H
+        var sz = size * (adj?.scale?.coerceIn(0.5f, 2f) ?: 1f)
+        var lines = wrap(d.body, maxW, sz, font)
         while (lines.size > maxLines && sz > H * 0.0145f) { sz *= 0.92f; lines = wrap(d.body, maxW, sz, font) }
         if (lines.size > maxLines) {
             lines = lines.take(maxLines).toMutableList()
@@ -198,8 +237,8 @@ private class Ctx(
             while (last.isNotEmpty() && measure("$last…", sz, font) > maxW) last = last.dropLast(1).trimEnd()
             lines[lines.lastIndex] = "$last…"
         }
-        var ly = y
-        for (l in lines) { txt(l, x, ly, sz, color, font, align, a = a); ly += lineH * (sz / size).coerceIn(0.8f, 1f) }
+        var ly = by
+        for (l in lines) { txt(l, bx, ly, sz, color, font, align, a = a); ly += lineH * (sz / size).coerceIn(0.8f, 1f) }
         return ly - lineH
     }
 
@@ -438,10 +477,11 @@ object CertRenderer {
     fun render(d: CertData, t: Template, logo: Bitmap?, sig1: Bitmap?, sig2: Bitmap?,
                fontStyle: Int = 0, accentOverride: Int? = null, w: Int = 1754, h: Int = 1240,
                badge: Bitmap? = null, bgImage: Bitmap? = null, bgOpacity: Float = 0f,
-               logos: List<LogoPlacement> = emptyList(), bgTransform: BgTransform = BgTransform()): Bitmap {
+               logos: List<LogoPlacement> = emptyList(), bgTransform: BgTransform = BgTransform(),
+               opts: RenderOptions = RenderOptions()): Bitmap {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val r = Ctx(Canvas(bmp), d, t, accentOverride ?: t.accent, accentOverride != null,
-            logo, sig1, sig2, badge, fontStyle, w, h, bgImage, bgOpacity, logos, bgTransform)
+            logo, sig1, sig2, badge, fontStyle, w, h, bgImage, bgOpacity, logos, bgTransform, opts)
         r.c.drawColor(t.bg)
         drawBackground(r)
         when (t.style) {
@@ -458,6 +498,9 @@ object CertRenderer {
             else -> classic(r)
         }
         drawCustomLogos(r)
+        drawWatermark(r)
+        drawExpiry(r)
+        drawQr(r)
         return bmp
     }
 
@@ -491,6 +534,63 @@ object CertRenderer {
         val left = (maxLeft * tr.focalX.coerceIn(0f, 1f)).toInt().coerceIn(0, maxLeft)
         val top = (maxTop * tr.focalY.coerceIn(0f, 1f)).toInt().coerceIn(0, maxTop)
         return Rect(left, top, left + cropW, top + cropH)
+    }
+
+    private fun drawWatermark(r: Ctx) {
+        val alpha = (r.opts.watermarkOpacity.coerceIn(0f, 0.6f) * 255).toInt()
+        if (alpha <= 0) return
+        r.opts.watermarkImage?.let { img ->
+            if (img.width > 0 && img.height > 0) {
+                val dw = r.W * 0.52f; val dh = dw * img.height / img.width
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { this.alpha = alpha }
+                r.c.drawBitmap(img, null, RectF(r.W / 2 - dw / 2, r.H / 2 - dh / 2, r.W / 2 + dw / 2, r.H / 2 + dh / 2), paint)
+            }
+        }
+        val text = r.opts.watermarkText.trim()
+        if (text.isNotEmpty()) {
+            r.c.save(); r.c.translate(r.W / 2, r.H / 2); r.c.rotate(-24f)
+            val size = r.fit(text, r.W * 0.92f, r.H * 0.115f, r.sansB, 0.08f)
+            for (row in -1..1)
+                r.txt(text.uppercase(), 0f, row * r.H * 0.34f + size * 0.35f, size,
+                    r.t.primary, r.sansB, spacing = 0.08f, a = alpha)
+            r.c.restore()
+        }
+    }
+
+    private fun drawExpiry(r: Ctx) {
+        val expiry = r.opts.expiry.trim()
+        if (expiry.isEmpty()) return
+        val label = "Valid until: $expiry"
+        val size = r.H * 0.019f
+        val tw = r.measure(label, size, r.sansB)
+        val pad = r.H * 0.012f
+        val x0 = r.W * 0.045f; val y1 = r.H * 0.962f
+        r.fill(Color.WHITE, 225)
+        r.c.drawRoundRect(RectF(x0 - pad, y1 - size - pad * 1.4f, x0 + tw + pad, y1 + pad * 0.6f),
+            r.H * 0.010f, r.H * 0.010f, r.p)
+        r.txt(label, x0, y1, size, 0xFF17202A.toInt(), r.sansB, Paint.Align.LEFT)
+    }
+
+    private fun drawQr(r: Ctx) {
+        val payload = r.opts.qrPayload?.takeIf { it.isNotBlank() } ?: return
+        val matrix = QrCode.encode(payload)
+        val n = matrix.size
+        val box = r.H * 0.155f
+        val quiet = box * 0.07f
+        val x1 = r.W * 0.968f; val y1 = r.H * 0.968f
+        val x0 = x1 - box; val y0 = y1 - box - r.H * 0.026f
+        r.fill(Color.WHITE, 242)
+        r.c.drawRoundRect(RectF(x0, y0, x1, y1), r.H * 0.012f, r.H * 0.012f, r.p)
+        r.stroke(0xFF17202A.toInt(), max(1f, r.H * 0.0016f), 160)
+        r.c.drawRoundRect(RectF(x0, y0, x1, y1), r.H * 0.012f, r.H * 0.012f, r.p)
+        val cell = (box - quiet * 2) / n
+        r.fill(0xFF111111.toInt())
+        for (yy in 0 until n) for (xx in 0 until n) if (matrix[yy][xx]) {
+            val cx0 = x0 + quiet + xx * cell; val cy0 = y0 + quiet + yy * cell
+            r.c.drawRect(cx0, cy0, cx0 + cell + 0.6f, cy0 + cell + 0.6f, r.p)
+        }
+        r.txt("SCAN TO VERIFY", (x0 + x1) / 2, y1 - r.H * 0.008f, r.H * 0.0155f,
+            0xFF17202A.toInt(), r.sansB, spacing = 0.12f)
     }
 
     private fun drawCustomLogos(r: Ctx) {
